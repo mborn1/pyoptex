@@ -1,0 +1,668 @@
+import itertools
+import warnings
+from multiprocessing.reduction import ForkingPickler
+
+import numpy as np
+import openpyxl
+import pandas as pd
+import pytest
+
+from pyoptex._seed import set_seed
+
+pytestmark = pytest.mark.filterwarnings("ignore:Metric is .*:UserWarning")
+from pyoptex.doe.cost_optimal import Factor
+from pyoptex.doe.cost_optimal.budget import BudgetConstraints, CostComponent, Resource, budget_cost
+from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
+from pyoptex.doe.cost_optimal.metric import Dopt
+from pyoptex.utils.design import encode_design
+from pyoptex.utils.model import model2Y2X, partial_rsm_names
+from tests._helpers import assert_frame_equal, load_reference
+
+CATEGORIES = ("startup", "transition", "execution", "shutdown")
+
+
+#######################################################################
+# The definition, written out for clarity rather than speed
+#######################################################################
+
+
+def reference(problem, levels, nprior):
+    """
+    What the cost function computes, by its definition. `problem` describes the
+    resources with full tables per column; `levels` holds the level of every run in
+    every column, the prior first (the prior is walked as any other runs, so new runs
+    continue its last partition while they fit). Returns what every run is charged per
+    resource and category, the partition of every run, the tuples (cost per run, budget),
+    and what happened on the way (for the coverage of the test).
+    """
+    budgets, n_partitions = problem["budgets"], len(problem["budgets"][0])
+    n, n_res = len(levels), len(budgets)
+    seen = set()
+
+    # The cost of every component for every run
+    per = np.zeros((n_res, 4, n))
+    for r, components in enumerate(problem["components"]):
+        for category, aggregation, base, tables in components:
+            for i in range(n):
+                if category == "transition":
+                    if i == 0:
+                        continue
+                    parts = [t[levels[i - 1, c], levels[i, c]] for c, t in tables.items()]
+                else:
+                    parts = [t[levels[i, c]] for c, t in tables.items()]
+                part = sum(parts) if aggregation == "sequential" else max(parts, default=0) if aggregation else 0
+                per[r, CATEGORIES.index(category), i] += base + part
+
+    charged = np.zeros((n_res, 4, n))
+    partition = np.full(n, -1)
+
+    # Walk the partitions
+    runs, left, s = list(range(n)), [0.0] * n_res, 0
+    for p in range(n_partitions):
+        if s == len(runs):
+            break
+        available = [left[r] if budgets[r][p] is None else budgets[r][p] for r in range(n_res)]
+        if any(budgets[r][p] is None for r in range(n_res)):
+            seen.add("carried-over budget")
+
+        def cost_to(k, r, s=s):
+            # The cost of the partition's runs up to run k, without shutdown
+            return sum(per[r, 0 if j == s else 1, runs[j]] + per[r, 2, runs[j]] for j in range(s, k + 1))
+
+        def fits(k, r, available=available):
+            return cost_to(k, r) + per[r, 3, runs[k]] <= available[r]
+
+        if p == n_partitions - 1:
+            end = len(runs) - 1
+        else:
+            # The latest run on which the partition can end
+            ends = [k for k in range(s, len(runs)) if all(fits(k, r) for r in range(n_res))]
+            end = max(ends, default=s - 1)
+            first_failure = next((k for k in range(s, len(runs)) if not all(fits(k, r) for r in range(n_res))), None)
+            if first_failure is not None and end > first_failure:
+                seen.add("latest end after a failure")
+            if end >= s and any(cost_to(end, r) + per[r, 3, runs[end]] == available[r] for r in range(n_res)):
+                seen.add("exactly on the budget")
+            if end < s:
+                seen.add("empty partition")
+
+        for k in range(s, end + 1):
+            i = runs[k]
+            partition[i] = p
+            charged[:, 0 if k == s else 1, i] = per[:, 0 if k == s else 1, i]
+            charged[:, 2, i] = per[:, 2, i]
+            if k == end:
+                charged[:, 3, i] = per[:, 3, i]
+        left = [available[r] - sum(charged[r, :, runs[k]].sum() for k in range(s, end + 1)) for r in range(n_res)]
+        s = end + 1
+
+    # Coverage: where the prior ends, and whether the new runs join its last partition
+    if nprior > 0:
+        last = partition[nprior - 1]
+        seen.add("prior spans partitions" if last > 0 else "prior in the first partition")
+        if n > nprior:
+            seen.add(
+                "new runs join the prior's last partition"
+                if partition[nprior] == last
+                else "the prior's last partition is full"
+            )
+
+    # One tuple per budget given: a partition with its own budget, and the partitions that carry it over
+    tuples = []
+    for r in range(n_res):
+        for p in range(n_partitions):
+            if budgets[r][p] is not None:
+                group = [p] + list(
+                    itertools.takewhile(lambda q, r=r: budgets[r][q] is None, range(p + 1, n_partitions))
+                )
+                cost = np.where(np.isin(partition, group), charged[r].sum(axis=0), 0)
+                tuples.append((cost, budgets[r][p]))
+                if cost.sum() > budgets[r][p]:
+                    seen.add("over budget")
+    return charged, partition, tuples, seen
+
+
+#######################################################################
+# Generated problems
+#######################################################################
+
+
+def random_problem(rng, n_resources, budget_kind, mixture=False):
+    """A random problem, with its factors, its constraints, and its description for the reference."""
+    if mixture:
+        # Two mixture components on a grid of 0.25, a continuous factor, and the implied component
+        grid = [0, 0.25, 0.5, 0.75, 1]
+        factors = [
+            Factor("M1", type="mixture", levels=grid),
+            Factor("M2", type="mixture", levels=grid),
+            Factor("X", type="continuous", min=0, max=8, levels=[0, 2, 8]),
+        ]
+        mixture_rest = Factor("M3", type="mixture", levels=grid)
+        columns = [*factors, mixture_rest]
+    else:
+        kinds = rng.choice(["continuous", "categorical", "mixed"])
+        types = {"continuous": ["cont"] * 3, "categorical": ["cat"] * 3, "mixed": ["cont", "cat", "cont"]}[kinds]
+        factors = [
+            (
+                Factor("A", type="continuous", min=-5, max=5)
+                if t == "cont" and i == 0
+                else (
+                    Factor(f"F{i}", type="continuous", min=0, max=10, levels=[0, 2.5, 5, 10])
+                    if t == "cont"
+                    else Factor(f"F{i}", type="categorical", levels=["p", "q", "r"][: 2 + i % 2])
+                )
+            )
+            for i, t in enumerate(types[: rng.integers(2, 4)])
+        ]
+        mixture_rest = None
+        columns = factors
+    n_levels = [len(f.levels) if f.levels is not None else 3 for f in columns]
+
+    # Budgets: one partition, one budget per partition, or some carried over
+    n_partitions = 1 if budget_kind == "one" else int(rng.integers(2, 5))
+    own = np.ones((n_resources, n_partitions), dtype=bool)
+    if budget_kind == "carried":
+        own = rng.random((n_resources, n_partitions)) < 0.5
+        own[:, 0] = True
+        for p in np.flatnonzero(~own.any(axis=0)):
+            own[rng.integers(n_resources), p] = True
+    budgets = []
+    for r in range(n_resources):
+        b = [float(rng.integers(15, 70)) if rng.random() > 0.1 else float(rng.integers(1, 6)) for _ in own[r]]
+        budgets.append([b[p] if own[r, p] else None for p in range(n_partitions)])
+
+    # Components: a random selection per resource, every kind of aggregation and base cost
+    components, resources = [], []
+    for r in range(n_resources):
+        categories = [c for c in CATEGORIES if rng.random() < 0.7] or ["execution"]
+        if rng.random() < 0.3:
+            categories.append(str(rng.choice(CATEGORIES)))
+        comps, spec = [], []
+        for j, category in enumerate(categories):
+            aggregation = rng.choice(["sequential", "parallel", None])
+            tables, costs = {}, {}
+            if aggregation is not None:
+                for c in rng.choice(len(columns), size=rng.integers(1, len(columns) + 1), replace=False):
+                    k = n_levels[c]
+                    if rng.random() < 0.25:
+                        # A number: the same for every level, or every change of level
+                        value = int(rng.integers(0, 6))
+                        table = np.full((k, k) if category == "transition" else k, float(value))
+                        if category == "transition":
+                            np.fill_diagonal(table, 0.0)
+                        costs[str(columns[c].name)] = value
+                    else:
+                        table = rng.integers(0, 9, (k, k) if category == "transition" else k).astype(float)
+                        costs[str(columns[c].name)] = table.copy()
+                    tables[int(c)] = table
+            # Base cost: positive, zero, or negative down to minus the smallest factor part
+            mins = [t.min() for t in tables.values()] or [0.0]
+            smallest = sum(mins) if aggregation == "sequential" else max(mins) if aggregation else 0.0
+            base = float(rng.choice([rng.integers(1, 6), 0, -rng.integers(0, int(smallest) + 1)]))
+            comps.append(CostComponent(f"c{j}", category, base_cost=base, aggregation=aggregation, costs=costs))
+            spec.append((category, aggregation, base, tables))
+        budget = budgets[r] if budget_kind != "one" else budgets[r][0]
+        resources.append(Resource(f"r{r}", budget=budget, components=comps))
+        components.append(spec)
+
+    constraints = BudgetConstraints(resources, factors, mixture_rest=mixture_rest)
+    return factors, constraints, {"budgets": budgets, "components": components, "n_levels": n_levels}
+
+
+def random_levels(rng, n_levels, n, mixture):
+    """Level indices of n runs: half uniform, half blocky (a column keeps its level with probability 0.7)."""
+    if mixture:
+        # Two components on the grid, the third the rest
+        m = np.array([(a, b) for a in range(5) for b in range(5) if a + b <= 4])[rng.integers(0, 15, n)]
+        x = rng.integers(0, 3, n)
+        return np.column_stack([m, x, 4 - m.sum(axis=1)]).astype(int) if n > 0 else np.empty((0, 4), dtype=int)
+    blocky = rng.random() < 0.5
+    levels = np.empty((n, len(n_levels)), dtype=int)
+    for i in range(n):
+        new = rng.integers(0, n_levels)
+        levels[i] = np.where(rng.random(len(n_levels)) < 0.7, levels[i - 1], new) if blocky and i > 0 else new
+    return levels
+
+
+def encoded(factors, levels, params):
+    """The encoded design of the level indices, as pyoptex holds it."""
+    decoded = np.column_stack(
+        [np.asarray(f.coords_)[levels[:, j], 0] if f.is_continuous else levels[:, j] for j, f in enumerate(factors)]
+    ).astype(float)
+    return encode_design(decoded.reshape(len(levels), len(factors)), params.effect_types, coords=params.coords)
+
+
+def real(factors, levels):
+    """The design of the level indices in real units."""
+    values = [list(f.levels) if f.levels is not None else [f.min, (f.min + f.max) / 2, f.max] for f in factors]
+    return pd.DataFrame({str(f.name): [values[j][i] for i in levels[:, j]] for j, f in enumerate(factors)})
+
+
+def test_budget_cost_equals_definition():
+    """The cost function, its tuples and its costmap equal the definition, over generated problems."""
+    rng = np.random.default_rng(42)
+    seen = set()
+    cases = [
+        (n_res, kind, prior, False)
+        for n_res, kind, prior in itertools.product(
+            (1, 2, 3), ("one", "several", "carried"), ("none", "inside", "spanning")
+        )
+    ]
+    cases += [(2, "several", "spanning", True)]
+    for n_res, kind, prior_kind, mixture in cases * 4:
+        factors, constraints, problem = random_problem(rng, n_res, kind, mixture)
+        params = create_parameters(factors, None)
+        n_levels = problem["n_levels"]
+
+        # The prior
+        nprior = {"none": 0, "inside": int(rng.integers(1, 3)), "spanning": int(rng.integers(6, 11))}[prior_kind]
+        prior_levels = random_levels(rng, n_levels, nprior, mixture)
+        prior = real(factors, prior_levels[:, : len(factors)]) if nprior > 0 else None
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            fn = budget_cost(constraints, prior=prior)
+
+        # A warning exactly when the prior reaches the last partition
+        if nprior > 0:
+            _, partition, _, _ = reference(problem, prior_levels, nprior)
+            reaches_last = partition[-1] == len(problem["budgets"][0]) - 1
+            assert any("last partition" in str(w.message) for w in caught) == reaches_last
+            if reaches_last:
+                seen.add("prior reaches the last partition")
+
+        lengths = [0, 1, *rng.integers(2, 25, 10)]
+        designs = [np.vstack([prior_levels, random_levels(rng, n_levels, n, mixture)]) for n in lengths]
+        for levels, other in zip(designs, designs[::-1], strict=True):
+            Y = encoded(factors, levels[:, : len(factors)], params)
+            charged, partition, tuples, s = reference(problem, levels, nprior)
+            seen |= s
+
+            # The tuples: per budget the cost of every run, the budget, and all runs
+            costs = fn(Y, params)
+            assert len(costs) == len(tuples)
+            for (c, m, idx), (c_ref, m_ref) in zip(costs, tuples, strict=True):
+                np.testing.assert_array_equal(c, c_ref)
+                assert m == m_ref
+                np.testing.assert_array_equal(idx, np.arange(len(Y)))
+
+            # The costmap of the design just costed, and of another design
+            for lv, ref in ((levels, (charged, partition)), (other, None)):
+                if ref is None:
+                    ref = reference(problem, lv, nprior)[:2]
+                costmap = fn.costmap(encoded(factors, lv[:, : len(factors)], params))
+                np.testing.assert_array_equal(costmap.costs, ref[0])
+                np.testing.assert_array_equal(costmap.partition_ids, ref[1])
+                np.testing.assert_array_equal(costmap.cost, ref[0].sum(axis=1))
+                np.testing.assert_array_equal(costmap.start, np.cumsum(ref[0].sum(axis=1), axis=1) - ref[0].sum(axis=1))
+
+    # A prior that leaves no room for even the cheapest run (3 of 20 left, a run takes at least 5 plus
+    # a cleanup of 2): its last partition is final when the cost function is built
+    factors = [Factor("A", type="categorical", levels=["p", "q"])]
+    components = [
+        CostComponent("run", "execution", 5),
+        CostComponent("change", "transition", aggregation="sequential", costs={"A": 1}),
+        CostComponent("clean", "shutdown", 2),
+    ]
+    problem = {
+        "budgets": [[20.0, 20.0]],
+        "components": [
+            [
+                ("execution", None, 5.0, {}),
+                ("transition", "sequential", 0.0, {0: np.array([[0.0, 1.0], [1.0, 0.0]])}),
+                ("shutdown", None, 2.0, {}),
+            ]
+        ],
+    }
+    params = create_parameters(factors, None)
+    prior_levels = np.zeros((3, 1), dtype=int)
+    fn = budget_cost(
+        BudgetConstraints([Resource("r", [20, 20], components)], factors), prior=real(factors, prior_levels)
+    )
+    for n in (0, 1, 4, 9):
+        levels = np.vstack([prior_levels, rng.integers(0, 2, (n, 1))])
+        _, partition, tuples, s = reference(problem, levels, 3)
+        seen |= s
+        for (c, m, _), (c_ref, m_ref) in zip(fn(encoded(factors, levels, params), params), tuples, strict=True):
+            np.testing.assert_array_equal(c, c_ref)
+            assert m == m_ref
+
+    # Every path of the definition was taken
+    assert seen == {
+        "carried-over budget",
+        "latest end after a failure",
+        "exactly on the budget",
+        "empty partition",
+        "over budget",
+        "prior in the first partition",
+        "prior spans partitions",
+        "prior reaches the last partition",
+        "new runs join the prior's last partition",
+        "the prior's last partition is full",
+    }
+
+    # A factor with costs only takes its levels, in a new run or in the prior
+    factors = [Factor("A", type="continuous", min=0, max=10, levels=[0, 5, 10])]
+    constraints = BudgetConstraints(
+        [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"A": 1})])], factors
+    )
+    params = create_parameters(factors, None)
+    with pytest.raises(ValueError, match="Run 1 has the value 2.5 for 'A', which is not one of its levels"):
+        budget_cost(constraints)(np.array([[0.0], [-0.5]]), params)
+    with pytest.raises(ValueError, match=r"\(of the prior\)"):
+        budget_cost(constraints, prior=pd.DataFrame({"A": [2.5]}))
+
+    # The implied mixture component only takes its levels too
+    factors = [Factor("M1", type="mixture", levels=[0, 0.25, 0.5, 0.75, 1]), Factor("M2", type="mixture")]
+    rest = Factor("M3", type="mixture", levels=[0, 0.5, 1])
+    constraints = BudgetConstraints(
+        [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"M3": 1})])], factors, mixture_rest=rest
+    )
+    params = create_parameters(factors, None)
+    with pytest.raises(ValueError, match="the value 0.25 for 'M3'"):
+        budget_cost(constraints)(np.array([[0.25, 0.5]]), params)
+
+
+#######################################################################
+# Input forms
+#######################################################################
+
+
+def write_workbook(path, sheets):
+    """A workbook in the layout of the cost function framework: per sheet, the per-level rows and the grids."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for factor, (levels, rows, grids) in sheets.items():
+        ws = wb.create_sheet(factor)
+        if len(rows) > 0:
+            ws.append([None, *levels])
+            for name, values in rows.items():
+                ws.append([name, *(float(v) for v in values)])
+            ws.append([])
+        for name, grid in grids.items():
+            ws.append([name, *levels])
+            for level, row in zip(levels, grid, strict=True):
+                ws.append([level, *(float(v) for v in row)])
+            ws.append([])
+    wb.save(path)
+
+
+def shuffled(table, levels):
+    """A table labelled by the levels, with its levels in another order."""
+    order = [2, 0, 1]
+    labels = [levels[i] for i in order]
+    if table.ndim == 1:
+        return pd.Series(table[order], index=labels)
+    return pd.DataFrame(table[np.ix_(order, order)], index=labels, columns=labels)
+
+
+def test_cost_forms(tmp_path):
+    """Numbers and arrays, labelled tables, functions and a workbook give the same costs, also after to_dict."""
+    factors = [
+        Factor("A", type="categorical", levels=["x", "y", "z"]),
+        Factor("T", type="continuous", min=20, max=60, levels=[20, 40, 60]),
+        Factor("B", type="continuous", min=1, max=3),
+    ]
+    a, t, b = ["x", "y", "z"], [20, 40, 60], [1.0, 2.0, 3.0]
+    grid = np.array([[1, 3, 5], [2, 1, 4], [6, 2, 1]], dtype=float)
+    heat_t = np.array([v / 2 for v in t])
+    change_t = np.array([[abs(v - w) / 4 for w in t] for v in t])
+    run_b, run_t = np.array([2 * v for v in b]), np.array([v / 20 for v in t])
+    clean_a, use_a = np.array([1, 2, 3], dtype=float), np.array([5, 0, 2], dtype=float)
+
+    def build(time_costs, money_costs, workbooks=(None, None)):
+        return BudgetConstraints(
+            [
+                Resource(
+                    "time",
+                    budget=[60, 60, 60],
+                    workbook=workbooks[0],
+                    components=[
+                        CostComponent("heat", "startup", aggregation="parallel", costs=time_costs["heat"]),
+                        CostComponent("change", "transition", aggregation="parallel", costs=time_costs["change"]),
+                        CostComponent("run", "execution", 3, "sequential", costs=time_costs["run"]),
+                        CostComponent("clean", "shutdown", aggregation="parallel", costs=time_costs["clean"]),
+                    ],
+                ),
+                Resource(
+                    "money",
+                    budget=200,
+                    workbook=workbooks[1],
+                    components=[
+                        CostComponent("setup", "startup", 10),
+                        CostComponent("use", "execution", aggregation="sequential", costs=money_costs["use"]),
+                    ],
+                ),
+            ],
+            factors,
+        )
+
+    arrays = build(
+        {
+            "heat": {"T": heat_t, "A": 4},
+            "change": {"T": change_t, "A": grid},
+            "run": {"B": run_b, "T": run_t},
+            "clean": {"A": clean_a},
+        },
+        {"use": {"A": use_a}},
+    )
+    labelled = build(
+        {
+            "heat": {"T": shuffled(heat_t, t), "A": shuffled(np.full(3, 4.0), a)},
+            "change": {"T": shuffled(change_t, t), "A": shuffled(grid, a)},
+            "run": {"B": shuffled(run_b, b), "T": shuffled(run_t, t)},
+            "clean": {"A": shuffled(clean_a, a)},
+        },
+        {"use": {"A": shuffled(use_a, a)}},
+    )
+    functions = build(
+        {
+            "heat": {"T": lambda v: v / 2, "A": lambda v: 4},
+            "change": {"T": lambda v, w: abs(v - w) / 4, "A": lambda v, w: grid[a.index(v), a.index(w)]},
+            "run": {"B": lambda v: 2 * v, "T": lambda v: v / 20},
+            "clean": {"A": lambda v: clean_a[a.index(v)]},
+        },
+        {"use": {"A": lambda v: use_a[a.index(v)]}},
+    )
+    write_workbook(
+        tmp_path / "time.xlsx",
+        {
+            "A": (a, {"heat": [4, 4, 4], "clean": clean_a}, {"change": grid}),
+            "T": (t, {"heat": heat_t, "run": run_t}, {"change": change_t}),
+            "B": (b, {"run": run_b}, {}),
+        },
+    )
+    write_workbook(tmp_path / "money.xlsx", {"A": (a, {"use": use_a}, {})})
+    empty = {"heat": None, "change": None, "run": None, "clean": None}
+    workbook = build(empty, {"use": None}, (tmp_path / "time.xlsx", tmp_path / "money.xlsx"))
+
+    # The same costs on random designs, for every form and after a round trip through to_dict
+    forms = [arrays, labelled, functions, workbook]
+    forms += [BudgetConstraints.from_dict(bc.to_dict(), factors) for bc in forms]
+    assert all(bc.to_dict() == arrays.to_dict() for bc in forms)
+    params = create_parameters(factors, None)
+    rng = np.random.default_rng(42)
+    fns = [budget_cost(bc) for bc in forms]
+    for n in (1, 5, 12, 30):
+        Y = encoded(factors, rng.integers(0, 3, (n, 3)), params)
+        expected = fns[0](Y, params)
+        for fn in fns[1:]:
+            for (c, m, _), (c0, m0, _) in zip(fn(Y, params), expected, strict=True):
+                np.testing.assert_array_equal(c, c0)
+                assert m == m0
+
+
+#######################################################################
+# Wrong input
+#######################################################################
+
+
+def test_problems_reported_together(tmp_path):
+    """A description with many different mistakes raises one error that names each of them."""
+    factors = [
+        Factor("A", type="categorical", levels=["x", "y", "z"]),
+        Factor("T", type="continuous", min=20, max=60, levels=[20, 40, 60]),
+    ]
+    write_workbook(
+        tmp_path / "time.xlsx",
+        {
+            "A": (["x", "y", "w"], {"heat": [1, 1, 1]}, {}),
+            "T": ([20, 40, 60], {"heatng": [1, 2, 3]}, {}),
+            "Z": ([1, 2], {"heat": [1, 1]}, {}),
+        },
+    )
+    resources = [
+        Resource(
+            "time",
+            budget=[60, 60, 60],
+            workbook=tmp_path / "time.xlsx",
+            components=[
+                CostComponent("heat", "startup", aggregation="parallel", costs={"Q": 1}),
+                CostComponent("run", "execution", costs={"T": [1, 2, 3]}),
+                CostComponent("cool", "shutdwn"),
+                CostComponent("negative", "execution", aggregation="sequential", costs={"T": [-1, 0, 1]}),
+                CostComponent("base", "execution", -5, "sequential", costs={"T": [1, 2, 3]}),
+                CostComponent("function", "execution", aggregation="sequential", costs={"T": lambda v: 1 / (v - 40)}),
+            ],
+        ),
+        Resource("money", budget=[10, 20], components=[]),
+        Resource("material", budget=[None, 0, None], workbook=tmp_path / "missing.xlsx", components=[]),
+    ]
+    with pytest.raises(ValueError) as e:
+        BudgetConstraints(resources, factors)
+    message = str(e.value)
+    for problem in (
+        "unknown factor 'Q'",
+        "component 'run': has factor costs, so it needs an aggregation",
+        "unknown category 'shutdwn'",
+        "costs must not be negative",
+        "the base cost plus the smallest possible factor part is -4",
+        "the function raises ZeroDivisionError: division by zero at level 40",
+        "resource 'money': has 2 budgets, but must have one, or one per partition (3)",
+        "resource 'material': the first budget must be a number",
+        "the budget of partition 1 must be a positive number, but is 0",
+        "the workbook " + str(tmp_path / "missing.xlsx") + " does not exist",
+        "the sheet 'Z' of " + str(tmp_path / "time.xlsx") + " is not a factor",
+        "encountered 'heatng' on sheet 'T' of "
+        + str(tmp_path / "time.xlsx")
+        + ", which is not a component of resource 'time'",
+        "factor 'A': the labels miss the levels ['z']",
+        "the labels ['w'] are not levels of the factor",
+    ):
+        assert problem in message, f"{problem!r} not in\n{message}"
+
+    # Nothing decides where a partition starts if every resource carries its budget over
+    resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
+    with pytest.raises(ValueError, match="partition 1 has no budget of its own in any resource"):
+        BudgetConstraints(resources, factors)
+
+
+#######################################################################
+# Inside CODEX
+#######################################################################
+
+
+def test_budget_codex():
+    """The example: a cost-optimal design with daily time budgets, a money budget and a prior."""
+    ref = load_reference("doe_cost_optimal/partitioned_budget")
+    set_seed(42)
+
+    factors = [
+        Factor("temperature", type="continuous", min=150, max=200, levels=[150, 175, 200]),
+        Factor("duration", type="continuous", grouped=False, min=10, max=30),
+        Factor("atmosphere", type="categorical", levels=["nitrogen", "argon", "air"]),
+    ]
+    assert [str(f.name) for f in factors] == ref["factor_names"]
+
+    model = partial_rsm_names({"temperature": "quad", "duration": "quad", "atmosphere": "tfi"})
+    Y2X = model2Y2X(model, factors)
+    assert list(model.shape) == ref["model_shape"]
+
+    metric = Dopt()
+    prior = pd.DataFrame(
+        [[175, 20, "nitrogen"], [200, 20, "nitrogen"]], columns=["temperature", "duration", "atmosphere"]
+    )
+
+    def change_temperature(a, b):
+        return (b - a) / 2 if b > a else a - b
+
+    purge = pd.DataFrame(
+        [[0, 15, 10], [20, 0, 10], [25, 25, 0]],
+        index=["nitrogen", "argon", "air"],
+        columns=["nitrogen", "argon", "air"],
+    )
+    time_resource = Resource(
+        "time",
+        unit="min",
+        budget=[300] + [480] * 5,
+        components=[
+            CostComponent(
+                "heat_up",
+                category="startup",
+                aggregation="parallel",
+                costs={"temperature": lambda t: change_temperature(20, t), "atmosphere": 15},
+            ),
+            CostComponent(
+                "changeover",
+                category="transition",
+                aggregation="parallel",
+                costs={"temperature": change_temperature, "atmosphere": purge},
+            ),
+            CostComponent("stabilise", category="transition", base_cost=5),
+            CostComponent(
+                "treatment",
+                category="execution",
+                base_cost=10,
+                aggregation="sequential",
+                costs={"duration": lambda d: d},
+            ),
+            CostComponent(
+                "cool_down",
+                category="shutdown",
+                aggregation="parallel",
+                costs={"temperature": lambda t: change_temperature(t, 60)},
+            ),
+        ],
+    )
+    money_resource = Resource(
+        "money",
+        unit="EUR",
+        budget=2500,
+        components=[
+            CostComponent("furnace_day", category="startup", base_cost=150),
+            CostComponent(
+                "consumables",
+                category="execution",
+                base_cost=10,
+                aggregation="sequential",
+                costs={"atmosphere": pd.Series([20, 45, 0], index=["nitrogen", "argon", "air"])},
+            ),
+        ],
+    )
+    budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
+    cost_fn = budget_cost(budget_constraints, prior=prior)
+
+    nsims = 10
+    nreps = 1
+    fn = default_fn(nsims, factors, cost_fn, metric, Y2X)
+    params = create_parameters(factors, fn, prior=prior)
+
+    Y, state = create_cost_optimal_codex_design(params, nsims=nsims, nreps=nreps, validate=True)
+    costmap = cost_fn.costmap(state.Y)
+
+    assert list(Y.shape) == ref["Y_shape"]
+    assert Y.columns.tolist() == ref["Y_columns"]
+    np.testing.assert_allclose(state.metric, ref["metric"], rtol=1e-6)
+    assert len(state.Y) == ref["n_experiments"]
+    assert_frame_equal(Y, {"shape": ref["Y_shape"], "columns": ref["Y_columns"], "data": ref["Y_values"]})
+    assert costmap.partition_ids.tolist() == ref["partition_ids"]
+    np.testing.assert_allclose(state.cost_Y, ref["cost_Y"], rtol=1e-6)
+
+    # Sent to another process (parallel generation), the cost function computes the same costs and costmap
+    restored = ForkingPickler.loads(ForkingPickler.dumps(cost_fn))
+    for (c, m, i), (rc, rm, ri) in zip(cost_fn(state.Y, params), restored(state.Y, params), strict=True):
+        np.testing.assert_array_equal(rc, c)
+        assert rm == m
+        np.testing.assert_array_equal(ri, i)
+    restored_costmap = restored.costmap(state.Y)
+    np.testing.assert_array_equal(restored_costmap.costs, costmap.costs)
+    np.testing.assert_array_equal(restored_costmap.partition_ids, costmap.partition_ids)
