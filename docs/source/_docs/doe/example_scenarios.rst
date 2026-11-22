@@ -560,6 +560,59 @@ four hours.
 >>>     max_transition_cost, execution_cost, level_costs
 >>> )
 
+.. _cost_partitioned:
+
+Daily budgets, startup and shutdown costs, and several resources
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A heat treatment is run for five days of eight hours. Time left at the end of a day is lost.
+Every day starts by heating the furnace up from room temperature and filling it with the right
+atmosphere, and ends by cooling it down. Between runs, the temperature and the atmosphere are
+changed at the same time, and the furnace is left to stabilise. A run takes ten minutes of loading
+plus its duration. Next to time, the experiment has a single budget of money: a day in the furnace
+costs 150 EUR, and every run costs its gas. Two runs of a pilot day, a short day of five hours,
+are already done. The pilot day is over, so it is the first partition of the time budget with the
+300 minutes it had, and no new run fits in it any more.
+
+The :ref:`cust_cost_framework` describes this without writing a cost function: one resource
+per budget, and one cost component per thing that costs time or money.
+
+>>> def change_temperature(a, b):
+>>>     # Minutes to heat (1 minute per 2 degrees) or cool (1 minute per degree)
+>>>     return (b - a) / 2 if b > a else a - b
+>>>
+>>> purge = pd.DataFrame(  # Minutes to purge from one atmosphere (row) to another (column)
+>>>     [[0, 15, 10], [20, 0, 10], [25, 25, 0]],
+>>>     index=['nitrogen', 'argon', 'air'], columns=['nitrogen', 'argon', 'air'],
+>>> )
+>>>
+>>> time_resource = Resource('time', unit='min', budget=[300] + [480] * 5, components=[
+>>>     CostComponent('heat_up', category='startup', aggregation='parallel',
+>>>                   costs={'temperature': lambda t: change_temperature(20, t), 'atmosphere': 15}),
+>>>     CostComponent('changeover', category='transition', aggregation='parallel',
+>>>                   costs={'temperature': change_temperature, 'atmosphere': purge}),
+>>>     CostComponent('stabilise', category='transition', base_cost=5),
+>>>     CostComponent('treatment', category='execution', base_cost=10, aggregation='sequential',
+>>>                   costs={'duration': lambda d: d}),
+>>>     CostComponent('cool_down', category='shutdown', aggregation='parallel',
+>>>                   costs={'temperature': lambda t: change_temperature(t, 60)}),
+>>> ])
+>>> money_resource = Resource('money', unit='EUR', budget=2500, components=[
+>>>     CostComponent('furnace_day', category='startup', base_cost=150),
+>>>     CostComponent('consumables', category='execution', base_cost=10, aggregation='sequential',
+>>>                   costs={'atmosphere': pd.Series([20, 45, 0], index=['nitrogen', 'argon', 'air'])}),
+>>> ])
+>>>
+>>> budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
+>>> cost_fn = budget_cost(budget_constraints, prior=prior)
+
+After the optimization, the costmap gives the day of every run.
+
+>>> costmap = cost_fn.costmap(state.Y)
+>>> Y['day'] = costmap.partition_ids
+
+The Python script is found at |link-qc-pre|\ |version|\ |link-qc-mid0-cost-codex|\ example_partitioned_budget.py\ |link-qc-mid1|\ example_partitioned_budget.py\ |link-qc-post|.
+
 .. _space_filling:
 
 Designs without a model (space-filling)
