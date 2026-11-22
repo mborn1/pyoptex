@@ -111,11 +111,11 @@ def reference(problem, levels, nprior):
         seen.add("prior spans partitions" if last > 0 else "prior in the first partition")
         if n > nprior and last < n_partitions - 1:
             # The new runs start in the next partition, with what the prior left of a carried-over budget
-            seen.add("the prior's last partition is full")
+            seen.add("new runs start after the prior")
             walk(list(range(nprior, n)), last + 1, left)
         elif n > nprior:
             # The last partition takes all remaining runs: the new runs join it, and its shutdown moves to the end
-            seen.add("new runs join the prior's last partition")
+            seen.add("new runs continue the prior's last partition (it is the last)")
             charged[:, 3, nprior - 1] = 0
             partition[nprior:] = last
             charged[:, 1:3, nprior:] = per[:, 1:3, nprior:]
@@ -309,36 +309,38 @@ def test_budget_cost_equals_definition():
                 np.testing.assert_array_equal(costmap.cost, ref[0].sum(axis=1))
                 np.testing.assert_array_equal(costmap.start, np.cumsum(ref[0].sum(axis=1), axis=1) - ref[0].sum(axis=1))
 
-    # A prior that leaves no room for even the cheapest run (3 of 20 left, a run takes at least 5 plus
-    # a cleanup of 2): its last partition is final when the cost function is built
+    # The prior's partitions are final. Execution 10 and a shutdown of 30 for p and 5 for q: the prior [p] uses
+    # all of day 0, and a new q run that would fit there (10 + 10 + 5) starts day 1 instead. Execution 1 and
+    # a shutdown of 0 for p and 20 for q, three days of 10: the prior [p, q] ends day 0 on p and day 1 has no
+    # room for q, so the new p run continues the last day, though p, q, p would fit in day 0 (1 + 1 + 1 + 0)
     factors = [Factor("A", type="categorical", levels=["p", "q"])]
-    components = [
-        CostComponent("run", "execution", 5),
-        CostComponent("change", "transition", aggregation="sequential", costs={"A": 1}),
-        CostComponent("clean", "shutdown", 2),
-    ]
-    problem = {
-        "budgets": [[20.0, 20.0]],
-        "components": [
-            [
-                ("execution", None, 5.0, {}),
-                ("transition", "sequential", 0.0, {0: np.array([[0.0, 1.0], [1.0, 0.0]])}),
-                ("shutdown", None, 2.0, {}),
-            ]
-        ],
-    }
     params = create_parameters(factors, None)
-    prior_levels = np.zeros((3, 1), dtype=int)
-    fn = budget_cost(
-        BudgetConstraints([Resource("r", [20, 20], components)], factors), prior=real(factors, prior_levels)
-    )
-    for n in (0, 1, 4, 9):
-        levels = np.vstack([prior_levels, rng.integers(0, 2, (n, 1))])
-        _, partition, tuples, s = reference(problem, levels, 3)
+    for execution, shutdown, budget, prior_levels, levels, expected_partitions, expected_cost in (
+        (10, [30, 5], [40, 40], [0], [0, 1], [0, 1], [40, 15]),
+        (1, [0, 20], [10, 10, 10], [0, 1], [0, 1, 0], [0, 2, 2], [1, 1, 1]),
+    ):
+        components = [
+            CostComponent("run", "execution", execution),
+            CostComponent("clean", "shutdown", aggregation="sequential", costs={"A": shutdown}),
+        ]
+        problem = {
+            "budgets": [[float(b) for b in budget]],
+            "components": [
+                [("execution", None, float(execution), {}), ("shutdown", "sequential", 0.0, {0: np.array(shutdown)})]
+            ],
+        }
+        prior_levels, levels = np.array(prior_levels)[:, None], np.array(levels)[:, None]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fn = budget_cost(
+                BudgetConstraints([Resource("r", budget, components)], factors), prior=real(factors, prior_levels)
+            )
+        costmap = fn.costmap(encoded(factors, levels, params))
+        assert costmap.partition_ids.tolist() == expected_partitions
+        assert costmap.cost[0].tolist() == expected_cost
+        _, partition, _, s = reference(problem, levels, len(prior_levels))
+        assert partition.tolist() == expected_partitions
         seen |= s
-        for (c, m, _), (c_ref, m_ref) in zip(fn(encoded(factors, levels, params), params), tuples, strict=True):
-            np.testing.assert_array_equal(c, c_ref)
-            assert m == m_ref
 
     # Every path of the definition was taken
     assert seen == {
@@ -350,8 +352,8 @@ def test_budget_cost_equals_definition():
         "prior in the first partition",
         "prior spans partitions",
         "prior reaches the last partition",
-        "new runs join the prior's last partition",
-        "the prior's last partition is full",
+        "new runs start after the prior",
+        "new runs continue the prior's last partition (it is the last)",
     }
 
     # A factor with costs only takes its levels, in a new run or in the prior
