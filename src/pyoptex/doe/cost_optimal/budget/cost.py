@@ -343,18 +343,12 @@ class BudgetCost:
         # Per category, the arrays of its components
         self._category_args = tuple(_category_arrays(bc, c) for c in range(len(CATEGORIES)))
 
-        # The cheapest cost of each resource per category, and per resource the tuple of each partition:
+        # The cheapest shutdown of each resource, and per resource the tuple of each partition:
         # partitions that share a carried-over budget share a tuple
-        min_costs = np.array(
-            [
-                [
-                    np.sum(bc.component_min_costs[(bc.component_categories == c) & (bc.component_resources == r)])
-                    for c in range(len(CATEGORIES))
-                ]
-                for r in range(n_resources)
-            ]
+        is_shutdown = bc.component_categories == CATEGORIES.index("shutdown")
+        min_shutdown = np.array(
+            [np.sum(bc.component_min_costs[is_shutdown & (bc.component_resources == r)]) for r in range(n_resources)]
         )
-        min_shutdown = min_costs[:, CATEGORIES.index("shutdown")]
         own = ~np.isnan(bc.budgets)
         tuple_of = (np.cumsum(own.ravel()) - 1).reshape(own.shape).astype(np.int64)
         self._budget_args = (bc.budgets, min_shutdown, tuple_of, bc.budgets[own])
@@ -381,22 +375,17 @@ class BudgetCost:
             _, charged, partitions, left_after = self._evaluate(Yprior)
             last = int(partitions[-1])
 
-            # New runs continue the prior's last partition while they fit. Is there room for even the
-            # cheapest run after the last prior run (its transition, execution and shutdown), in every resource?
-            cheapest = min_costs[:, 1] + min_costs[:, 2] + min_costs[:, 3]
-            room = np.all(left_after[:, last] + charged[:, 3, -1] - cheapest >= 0)
-            if room or last == n_partitions - 1:
-                # Walk the prior's last partition again with the new runs
-                start_run = int(np.flatnonzero(partitions == last)[0])
-                start_partition = last
-                left = left_after[:, last - 1] if last > 0 else np.zeros(n_resources)
-            else:
-                # No new run fits: the prior's costs are final, and the new runs start in the next partition
+            if last < n_partitions - 1:
+                # Every partition of the prior is closed: its costs are final, and the new runs
+                # start in the next partition
                 start_run = self._nprior
                 start_partition = last + 1
                 left = left_after[:, last]
-
-            if last == n_partitions - 1:
+            else:
+                # The last partition takes all remaining runs: walk it again with the new runs
+                start_run = int(np.flatnonzero(partitions == last)[0])
+                start_partition = last
+                left = left_after[:, last - 1] if last > 0 else np.zeros(n_resources)
                 budget_left = ", ".join(
                     f"{name} {b:g}" for name, b in zip(bc.resource_names, left_after[:, last], strict=True)
                 )
@@ -405,6 +394,7 @@ class BudgetCost:
                     f"partition, which has left: {budget_left}",
                     stacklevel=3,
                 )
+
             self._prior_args = (
                 start_run,
                 start_partition,

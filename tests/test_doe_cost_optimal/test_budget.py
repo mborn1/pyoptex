@@ -30,10 +30,12 @@ def reference(problem, levels, nprior):
     """
     What the cost function computes, by its definition. `problem` describes the
     resources with full tables per column; `levels` holds the level of every run in
-    every column, the prior first (the prior is walked as any other runs, so new runs
-    continue its last partition while they fit). Returns what every run is charged per
-    resource and category, the partition of every run, the tuples (cost per run, budget),
-    and what happened on the way (for the coverage of the test).
+    every column, the prior first. The prior is walked on its own and its partitions
+    are final: the new runs start in the partition after the prior's last one, or
+    continue it if it is the last partition (which takes all remaining runs). Returns
+    what every run is charged per resource and category, the partition of every run,
+    the tuples (cost per run, budget), and what happened on the way (for the coverage
+    of the test).
     """
     budgets, n_partitions = problem["budgets"], len(problem["budgets"][0])
     n, n_res = len(levels), len(budgets)
@@ -56,56 +58,68 @@ def reference(problem, levels, nprior):
     charged = np.zeros((n_res, 4, n))
     partition = np.full(n, -1)
 
-    # Walk the partitions
-    runs, left, s = list(range(n)), [0.0] * n_res, 0
-    for p in range(n_partitions):
-        if s == len(runs):
-            break
-        available = [left[r] if budgets[r][p] is None else budgets[r][p] for r in range(n_res)]
-        if any(budgets[r][p] is None for r in range(n_res)):
-            seen.add("carried-over budget")
+    def walk(runs, first, left):
+        """Walk the runs over the partitions from `first`, with what the partition before left; returns what is left."""
+        s = 0
+        for p in range(first, n_partitions):
+            if s == len(runs):
+                break
+            available = [left[r] if budgets[r][p] is None else budgets[r][p] for r in range(n_res)]
+            if any(budgets[r][p] is None for r in range(n_res)):
+                seen.add("carried-over budget")
 
-        def cost_to(k, r, s=s):
-            # The cost of the partition's runs up to run k, without shutdown
-            return sum(per[r, 0 if j == s else 1, runs[j]] + per[r, 2, runs[j]] for j in range(s, k + 1))
+            def cost_to(k, r, s=s):
+                # The cost of the partition's runs up to run k, without shutdown
+                return sum(per[r, 0 if j == s else 1, runs[j]] + per[r, 2, runs[j]] for j in range(s, k + 1))
 
-        def fits(k, r, available=available):
-            return cost_to(k, r) + per[r, 3, runs[k]] <= available[r]
+            def fits(k, r, available=available):
+                return cost_to(k, r) + per[r, 3, runs[k]] <= available[r]
 
-        if p == n_partitions - 1:
-            end = len(runs) - 1
-        else:
-            # The latest run on which the partition can end
-            ends = [k for k in range(s, len(runs)) if all(fits(k, r) for r in range(n_res))]
-            end = max(ends, default=s - 1)
-            first_failure = next((k for k in range(s, len(runs)) if not all(fits(k, r) for r in range(n_res))), None)
-            if first_failure is not None and end > first_failure:
-                seen.add("latest end after a failure")
-            if end >= s and any(cost_to(end, r) + per[r, 3, runs[end]] == available[r] for r in range(n_res)):
-                seen.add("exactly on the budget")
-            if end < s:
-                seen.add("empty partition")
+            if p == n_partitions - 1:
+                end = len(runs) - 1
+            else:
+                # The latest run on which the partition can end
+                ends = [k for k in range(s, len(runs)) if all(fits(k, r) for r in range(n_res))]
+                end = max(ends, default=s - 1)
+                first_failure = next(
+                    (k for k in range(s, len(runs)) if not all(fits(k, r) for r in range(n_res))), None
+                )
+                if first_failure is not None and end > first_failure:
+                    seen.add("latest end after a failure")
+                if end >= s and any(cost_to(end, r) + per[r, 3, runs[end]] == available[r] for r in range(n_res)):
+                    seen.add("exactly on the budget")
+                if end < s:
+                    seen.add("empty partition")
 
-        for k in range(s, end + 1):
-            i = runs[k]
-            partition[i] = p
-            charged[:, 0 if k == s else 1, i] = per[:, 0 if k == s else 1, i]
-            charged[:, 2, i] = per[:, 2, i]
-            if k == end:
-                charged[:, 3, i] = per[:, 3, i]
-        left = [available[r] - sum(charged[r, :, runs[k]].sum() for k in range(s, end + 1)) for r in range(n_res)]
-        s = end + 1
+            for k in range(s, end + 1):
+                i = runs[k]
+                partition[i] = p
+                charged[:, 0 if k == s else 1, i] = per[:, 0 if k == s else 1, i]
+                charged[:, 2, i] = per[:, 2, i]
+                if k == end:
+                    charged[:, 3, i] = per[:, 3, i]
+            left = [available[r] - sum(charged[r, :, runs[k]].sum() for k in range(s, end + 1)) for r in range(n_res)]
+            s = end + 1
+        return left
 
-    # Coverage: where the prior ends, and whether the new runs join its last partition
-    if nprior > 0:
+    # Walk the prior on its own, then the new runs
+    left = walk(list(range(nprior)), 0, [0.0] * n_res)
+    if nprior == 0:
+        walk(list(range(n)), 0, left)
+    else:
         last = partition[nprior - 1]
         seen.add("prior spans partitions" if last > 0 else "prior in the first partition")
-        if n > nprior:
-            seen.add(
-                "new runs join the prior's last partition"
-                if partition[nprior] == last
-                else "the prior's last partition is full"
-            )
+        if n > nprior and last < n_partitions - 1:
+            # The new runs start in the next partition, with what the prior left of a carried-over budget
+            seen.add("the prior's last partition is full")
+            walk(list(range(nprior, n)), last + 1, left)
+        elif n > nprior:
+            # The last partition takes all remaining runs: the new runs join it, and its shutdown moves to the end
+            seen.add("new runs join the prior's last partition")
+            charged[:, 3, nprior - 1] = 0
+            partition[nprior:] = last
+            charged[:, 1:3, nprior:] = per[:, 1:3, nprior:]
+            charged[:, 3, n - 1] = per[:, 3, n - 1]
 
     # One tuple per budget given: a partition with its own budget, and the partitions that carry it over
     tuples = []
