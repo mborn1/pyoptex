@@ -365,6 +365,15 @@ def test_cost_equals_definition():
     with pytest.raises(ValueError, match="Run 0 of the design differs from run 0 of the prior"):
         fn(encoded(factors, np.array([[1], [1]]), params), with_prior)
 
+    # Also in the last partition, which the new runs continue (the prior [p, p] fills day 0 and reaches day 1)
+    reaching = params._replace(prior=encoded(factors, np.array([[0], [0]]), params))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fn(reaching.prior, reaching)
+    assert fn.costmap(reaching.prior).partition_ids.tolist() == [0, 1]
+    with pytest.raises(ValueError, match="Run 1 of the design differs from run 1 of the prior"):
+        fn(encoded(factors, np.array([[0], [1], [1]]), params), reaching)
+
     # The returned arrays are kept for the next call, so they cannot be changed
     with pytest.raises(ValueError, match="read-only"):
         fn(Y, with_prior)[0][0][0] = 0

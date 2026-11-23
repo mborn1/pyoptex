@@ -145,8 +145,8 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     The arguments other than Y are tuples: `columns` (mixture_cols, cost_indices, n_levels,
     used), each category (base_cost, cost_matrix, cost_agg_mode, non_zero_costs), `budget`
     (budgets, min_shutdown, tuple_of, tuple_budgets) and `prior` (start_run, start_partition,
-    left, prior_charged, prior_partitions, prior_Y): where the walk starts after the prior, and the
-    decoded runs of the prior before it.
+    left, prior_charged, prior_partitions, prior_Y): where the walk starts after the prior, the
+    charges and partitions of the runs before it, and all decoded runs of the prior.
 
     Returns the cost of every run per budget given (a row per tuple), the indices of all runs,
     what every run is charged per resource and category, the partition of every run, what is
@@ -174,9 +174,10 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     total = np.empty(n_resources)
     bad_run, bad_col = -1, -1
 
-    # The design starts with the prior, whose charges and partitions are kept (the caller raises an error)
+    # The design starts with the prior, whose charges and partitions are kept (the caller raises an error):
+    # all its runs, also those in the last partition, which is walked again
     bad_prior = -1
-    for i in range(min(start_run, N)):
+    for i in range(min(prior_Y.shape[0], N)):
         for j in range(Y.shape[1]):
             if np.abs(Y[i, j] - prior_Y[i, j]) > 1e-9:
                 bad_prior = i

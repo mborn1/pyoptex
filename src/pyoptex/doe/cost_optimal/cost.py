@@ -1035,7 +1035,7 @@ class BudgetCost:
                 np.ascontiguousarray(left),
                 np.ascontiguousarray(charged[:, :, :start_run]),
                 np.ascontiguousarray(partitions[:start_run]),
-                np.ascontiguousarray(Yprior[:start_run], dtype=np.float64),
+                np.ascontiguousarray(Yprior, dtype=np.float64),
             )
             self._last_Y = None  # The prior alone was evaluated without the state above
 
