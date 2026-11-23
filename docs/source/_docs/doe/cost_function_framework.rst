@@ -118,8 +118,15 @@ better than transitions.
 
 Unlike :py:func:`level_parallel_worker_cost <pyoptex.doe.cost_optimal.cost.level_parallel_worker_cost>`,
 the diagonal of a transition table counts: it is the cost of a transition when the level stays the
-same, the per-level version of the base cost. A transition that must never happen is a resource of
-its own, whose only cost is 1 per such change, with a budget of 0.5.
+same, the per-level version of the base cost.
+
+A change of level that is not allowed within a partition is a resource of its own, whose only cost
+is 1 per such change, with a budget of 0.5 in every partition. The walk then ends the partition
+before the change instead (the rest of that partition goes unused, which CODEX avoids when it can),
+so the change can still happen across a partition boundary, after a shutdown and a startup. In the
+last partition, or with a single partition, it makes the design over budget. A change that is not
+allowed across partitions either is a constraint on consecutive runs, which no cost description
+expresses.
 
 A run can only take the levels of a factor with costs: a value in between (in a prior, for example)
 raises an error.
@@ -257,4 +264,6 @@ A and B and C is the rest. Ingredient C is expensive, so its share drives the co
 
 A run with A = 0.25 and B = 0.5 has C = 1 - 0.25 - 0.5 = 0.25, and costs 10 * 0.25 + 80 * 0.25 = 22.5.
 The design itself still has the columns A and B only; C is computed per run by the cost function, and
-must be one of its levels.
+must be one of its levels. When C has costs, the constraints check this when they are built: every
+remainder that one level of each mixture factor can leave must be a level of `mixture_rest`, with any
+costs if a constraint rules those runs out.

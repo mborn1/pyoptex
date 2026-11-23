@@ -417,7 +417,7 @@ def test_cost_equals_definition():
         budget_cost(constraints)(np.array([[0.3, 0.5]]), params)
 
     # A design in Fortran order (as DataFrame.to_numpy() gives without categorical factors) is costed by
-    # the same compiled kernel
+    # the same compiled walk
     fn = budget_cost(constraints)
     Y = np.array([[0.25, 0.25], [0.5, 0.5]])
     fn(Y, params)
