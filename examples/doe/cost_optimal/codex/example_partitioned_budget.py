@@ -110,7 +110,7 @@ money_resource = Resource(
 
 # Cost function
 budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
-cost_fn = budget_cost(budget_constraints, prior=prior)
+cost_fn = budget_cost(budget_constraints)
 
 #######################################################################
 

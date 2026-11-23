@@ -246,12 +246,6 @@ def encoded(factors, levels, params):
     return encode_design(decoded.reshape(len(levels), len(factors)), params.effect_types, coords=params.coords)
 
 
-def real(factors, levels):
-    """The design of the level indices in real units."""
-    values = [list(f.levels) if f.levels is not None else [f.min, (f.min + f.max) / 2, f.max] for f in factors]
-    return pd.DataFrame({str(f.name): [values[j][i] for i in levels[:, j]] for j, f in enumerate(factors)})
-
-
 def test_budget_cost_equals_definition():
     """The cost function, its tuples and its costmap equal the definition, over generated problems."""
     rng = np.random.default_rng(42)
@@ -268,16 +262,17 @@ def test_budget_cost_equals_definition():
         params = create_parameters(factors, None)
         n_levels = problem["n_levels"]
 
-        # The prior
+        # The prior, in the parameters as create_parameters puts it, and costed once as it does
         nprior = {"none": 0, "inside": int(rng.integers(1, 3)), "spanning": int(rng.integers(6, 11))}[prior_kind]
         prior_levels = random_levels(rng, n_levels, nprior, mixture)
-        prior = real(factors, prior_levels[:, : len(factors)]) if nprior > 0 else None
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            fn = budget_cost(constraints, prior=prior)
-
-        # A warning exactly when the prior reaches the last of several partitions
+        fn = budget_cost(constraints)
         if nprior > 0:
+            params = params._replace(prior=encoded(factors, prior_levels[:, : len(factors)], params))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                fn(params.prior, params)
+
+            # A warning exactly when the prior reaches the last of several partitions
             _, partition, _, _ = reference(problem, prior_levels, nprior)
             n_partitions = len(problem["budgets"][0])
             reaches_last = partition[-1] == n_partitions - 1
@@ -331,11 +326,11 @@ def test_budget_cost_equals_definition():
             ],
         }
         prior_levels, levels = np.array(prior_levels)[:, None], np.array(levels)[:, None]
+        prior_params = params._replace(prior=encoded(factors, prior_levels, params))
+        fn = budget_cost(BudgetConstraints([Resource("r", budget, components)], factors))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            fn = budget_cost(
-                BudgetConstraints([Resource("r", budget, components)], factors), prior=real(factors, prior_levels)
-            )
+            fn(prior_params.prior, prior_params)
         costmap = fn.costmap(encoded(factors, levels, params))
         assert costmap.partition_ids.tolist() == expected_partitions
         assert costmap.cost[0].tolist() == expected_cost
@@ -365,8 +360,9 @@ def test_budget_cost_equals_definition():
     params = create_parameters(factors, None)
     with pytest.raises(ValueError, match="Run 1 has the value 2.5 for 'A', which is not one of its levels"):
         budget_cost(constraints)(np.array([[0.0], [-0.5]]), params)
-    with pytest.raises(ValueError, match=r"\(of the prior\)"):
-        budget_cost(constraints, prior=pd.DataFrame({"A": [2.5]}))
+    prior = np.array([[-0.5]])
+    with pytest.raises(ValueError, match=r"Run 0 \(of the prior\) has the value 2.5"):
+        budget_cost(constraints)(prior, params._replace(prior=prior))
 
     # The implied mixture component only takes its levels too
     factors = [Factor("M1", type="mixture", levels=[0, 0.25, 0.5, 0.75, 1]), Factor("M2", type="mixture")]
@@ -656,7 +652,7 @@ def test_budget_codex():
         ],
     )
     budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
-    cost_fn = budget_cost(budget_constraints, prior=prior)
+    cost_fn = budget_cost(budget_constraints)
 
     nsims = 10
     nreps = 1

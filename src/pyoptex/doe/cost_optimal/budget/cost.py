@@ -8,7 +8,6 @@ import warnings
 
 import numba
 import numpy as np
-import pandas as pd
 
 from ....utils.design import decode_design
 from ..cost import cost_fn
@@ -321,17 +320,20 @@ class BudgetCost:
         The constraints the cost function was created from.
     """
 
-    def __init__(self, budget_constraints: BudgetConstraints, prior: pd.DataFrame | None = None) -> None:
+    def __init__(self, budget_constraints: BudgetConstraints) -> None:
         bc = budget_constraints
         self.__name__ = "budget_cost"
         self.budget_constraints = bc
-        n_resources, n_partitions = bc.budgets.shape
+        n_resources = bc.budgets.shape[0]
 
-        # pyoptex's decorator decodes the design before the kernels see it
-        decoded = any(f.is_categorical for f in bc.factors)
-        self._fn = cost_fn(
-            self._decoded_cost, denormalize=False, decoded=decoded, contains_params=False, dataframe=False
-        )
+        # pyoptex's decorator decodes the design before the kernels see it. Without categorical factors
+        # there is nothing to decode, and the decorator would have no layer to put its note on
+        if any(f.is_categorical for f in bc.factors):
+            self._fn = cost_fn(
+                self._decoded_cost, denormalize=False, decoded=True, contains_params=True, dataframe=False
+            )
+        else:
+            self._fn = self._decoded_cost
 
         # The columns: the factors and the implied mixture component, and whether a component uses them
         self._columns = [str(f.name) for f in bc.factors] + ([str(bc.mixture_rest.name)] if bc.mixture_rest else [])
@@ -357,8 +359,10 @@ class BudgetCost:
         self._effect_types = np.array([1 if f.is_continuous else len(f.levels) for f in bc.factors], dtype=np.int64)
         self._coords = [f.coords_ for f in bc.factors]
 
-        # The walk after the prior is the same for every design: start from where it ends
+        # Where the walk starts after the prior, the same for every design: set on the first call, from
+        # the prior in the parameters. Until then, the whole design is new runs
         self._last = _LastCall()
+        self._prior_set = False
         self._nprior = 0
         self._prior_args: tuple = (
             0,
@@ -367,10 +371,15 @@ class BudgetCost:
             np.zeros((n_resources, len(CATEGORIES), 0)),
             np.zeros(0, dtype=np.int64),
         )
-        if prior is not None and len(prior) > 0:
-            Yprior = np.column_stack(
-                [np.asarray(f.normalize(prior[str(f.name)]), dtype=np.float64) for f in bc.factors]
-            )
+
+    def _set_prior(self, prior: np.ndarray) -> None:
+        """
+        Walk the prior, encoded as in the parameters, and keep where the new runs start.
+        """
+        bc = self.budget_constraints
+        n_resources, n_partitions = bc.budgets.shape
+        if len(prior) > 0:
+            Yprior = decode_design(prior, self._effect_types, coords=self._coords)
             self._nprior = len(Yprior)
             _, charged, partitions, left_after = self._evaluate(Yprior)
             last = int(partitions[-1])
@@ -394,7 +403,7 @@ class BudgetCost:
                     warnings.warn(
                         f"The prior reaches the last partition of the budget, so the new runs all go to that "
                         f"partition, which has left: {budget_left}",
-                        stacklevel=3,
+                        stacklevel=2,
                     )
 
             self._prior_args = (
@@ -405,6 +414,7 @@ class BudgetCost:
                 np.ascontiguousarray(partitions[:start_run]),
             )
             self._last = _LastCall()  # The prior alone was evaluated without the state above
+        self._prior_set = True
 
     def _evaluate(self, Y: np.ndarray) -> tuple:
         """
@@ -444,7 +454,7 @@ class BudgetCost:
         costs: list[tuple[np.ndarray, float, np.ndarray]] = self._fn(Y, params)
         return costs
 
-    def _decoded_cost(self, Y: np.ndarray) -> list[tuple[np.ndarray, float, np.ndarray]]:
+    def _decoded_cost(self, Y: np.ndarray, params) -> list[tuple[np.ndarray, float, np.ndarray]]:
         """
         The costs of the decoded design.
 
@@ -452,6 +462,8 @@ class BudgetCost:
         ----------
         Y : np.array(2d)
             The design, decoded and normalized, starting with the prior.
+        params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
+            The simulation parameters. The prior is taken from them on the first call.
 
         Returns
         -------
@@ -459,6 +471,8 @@ class BudgetCost:
             Per budget, resource by resource: the cost of every run, the budget
             and the indices of all runs.
         """
+        if not self._prior_set:
+            self._set_prior(params.prior)
         return list(self._evaluate(Y)[0])
 
     def costmap(self, Y: np.ndarray) -> Costmap:
@@ -483,7 +497,7 @@ class BudgetCost:
         return Costmap(partitions.copy(), charged.copy(), self.budget_constraints.resource_names)
 
 
-def budget_cost(budget_constraints: BudgetConstraints, prior: pd.DataFrame | None = None) -> BudgetCost:
+def budget_cost(budget_constraints: BudgetConstraints) -> BudgetCost:
     """
     Create the cost function of the cost function framework from a description
     of resources, budgets and cost components.
@@ -503,12 +517,6 @@ def budget_cost(budget_constraints: BudgetConstraints, prior: pd.DataFrame | Non
     ----------
     budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.budget.BudgetConstraints>`
         The resources, budgets and cost components.
-    prior : None or pd.DataFrame
-        The prior design, in real units, as passed to
-        :py:func:`create_parameters <pyoptex.doe.cost_optimal.codex.create_parameters>`.
-        The walk decides from the budgets which partition each prior run is in,
-        and new runs continue the prior's last partition as long as they fit. To
-        close a partition of the prior, give it the budget it really used.
 
     Returns
     -------
@@ -518,4 +526,4 @@ def budget_cost(budget_constraints: BudgetConstraints, prior: pd.DataFrame | Non
         for all partitions that share a carried-over budget. It also has a method
         `costmap(Y)`, and the attribute `budget_constraints`.
     """
-    return BudgetCost(budget_constraints, prior=prior)
+    return BudgetCost(budget_constraints)
