@@ -12,6 +12,7 @@ from pyoptex._seed import set_seed
 pytestmark = pytest.mark.filterwarnings("ignore:Metric is .*:UserWarning")
 from pyoptex.doe.cost_optimal import Factor
 from pyoptex.doe.cost_optimal.budget import BudgetConstraints, CostComponent, Resource, budget_cost
+from pyoptex.doe.cost_optimal.budget.cost import _cost
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
 from pyoptex.doe.cost_optimal.metric import Dopt
 from pyoptex.utils.design import encode_design
@@ -379,6 +380,15 @@ def test_budget_cost_equals_definition():
     params = create_parameters(factors, None)
     with pytest.raises(ValueError, match="the value 0.25 for 'M3'"):
         budget_cost(constraints)(np.array([[0.25, 0.5]]), params)
+
+    # A design in Fortran order (as DataFrame.to_numpy() gives without categorical factors) is costed by
+    # the same compiled kernel
+    fn = budget_cost(constraints)
+    Y = np.array([[0.25, 0.25], [0.5, 0.5]])
+    fn(Y, params)
+    n_compiled = len(_cost.signatures)
+    fn(np.asfortranarray(Y[::-1]), params)
+    assert len(_cost.signatures) == n_compiled
 
 
 #######################################################################

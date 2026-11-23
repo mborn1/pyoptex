@@ -422,7 +422,9 @@ class BudgetCost:
         of every run, and what is left at the end of every partition. The most recent result is
         kept, so that the costmap of a design that was just costed costs nothing.
         """
-        Y = np.array(Y, dtype=np.float64)
+        # A copy in C order: numba would compile again for another layout, and the copy keeps the cache
+        # independent of the caller's array, which CODEX changes in place
+        Y = np.array(Y, dtype=np.float64, order="C")
         last = self._last
         if last.Y is not None and last.Y.shape == Y.shape and np.array_equal(last.Y, Y):
             return last.results
