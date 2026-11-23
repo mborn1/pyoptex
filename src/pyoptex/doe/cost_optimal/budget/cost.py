@@ -386,14 +386,16 @@ class BudgetCost:
                 start_run = int(np.flatnonzero(partitions == last)[0])
                 start_partition = last
                 left = left_after[:, last - 1] if last > 0 else np.zeros(n_resources)
-                budget_left = ", ".join(
-                    f"{name} {b:g}" for name, b in zip(bc.resource_names, left_after[:, last], strict=True)
-                )
-                warnings.warn(
-                    f"The prior reaches the last partition of the budget, so the new runs all go to that "
-                    f"partition, which has left: {budget_left}",
-                    stacklevel=3,
-                )
+                # With a single partition that is the rule, not a likely mistake
+                if n_partitions > 1:
+                    budget_left = ", ".join(
+                        f"{name} {b:g}" for name, b in zip(bc.resource_names, left_after[:, last], strict=True)
+                    )
+                    warnings.warn(
+                        f"The prior reaches the last partition of the budget, so the new runs all go to that "
+                        f"partition, which has left: {budget_left}",
+                        stacklevel=3,
+                    )
 
             self._prior_args = (
                 start_run,

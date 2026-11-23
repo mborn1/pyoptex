@@ -276,12 +276,13 @@ def test_budget_cost_equals_definition():
             warnings.simplefilter("always")
             fn = budget_cost(constraints, prior=prior)
 
-        # A warning exactly when the prior reaches the last partition
+        # A warning exactly when the prior reaches the last of several partitions
         if nprior > 0:
             _, partition, _, _ = reference(problem, prior_levels, nprior)
-            reaches_last = partition[-1] == len(problem["budgets"][0]) - 1
-            assert any("last partition" in str(w.message) for w in caught) == reaches_last
-            if reaches_last:
+            n_partitions = len(problem["budgets"][0])
+            reaches_last = partition[-1] == n_partitions - 1
+            assert any("last partition" in str(w.message) for w in caught) == (reaches_last and n_partitions > 1)
+            if reaches_last and n_partitions > 1:
                 seen.add("prior reaches the last partition")
 
         lengths = [0, 1, *rng.integers(2, 25, 10)]
