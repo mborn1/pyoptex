@@ -909,12 +909,13 @@ class BudgetCost:
     constraints and where the walk starts after the prior when it is sent to
     another process.
 
-    On its first call, and again for parameters with another prior, it checks
-    that the factors in `params` are those of the constraints, walks the prior
-    in `params.prior` and keeps where the new runs start: in the partition
-    after the prior's last one, or in the last partition if the prior reaches
-    it. Until then, its costmap treats the whole design as new runs. A design
-    must start with the prior, and the returned cost arrays are read-only.
+    On its first call, and again for parameters with other factors, it checks
+    that the factors in `params` are those of the constraints. On its first
+    call, and again for parameters with another prior, it walks the prior in
+    `params.prior` and keeps where the new runs start: in the partition after
+    the prior's last one, or in the last partition if the prior reaches it.
+    Until then, its costmap treats the whole design as new runs. A design must
+    start with the prior, and the returned cost arrays are read-only.
 
     Parameters
     ----------
@@ -981,6 +982,7 @@ class BudgetCost:
         self._last_Y: np.ndarray | None = None
         self._last_results: tuple = ()
         self._prior_source: np.ndarray | None = None
+        self._factors_source: list | None = None
         self._set_prior(np.zeros((0, 0)))
 
     def _set_prior(self, prior: np.ndarray) -> None:
@@ -1096,8 +1098,9 @@ class BudgetCost:
         Y : np.array(2d)
             The design, decoded and normalized, starting with the prior.
         params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
-            The simulation parameters. The prior is taken from them on the first call,
-            and again when they hold another prior.
+            The simulation parameters. Their factors are checked on the first call and
+            again when they hold other factors; the prior is taken from them on the first
+            call, and again when they hold another prior.
 
         Returns
         -------
@@ -1105,12 +1108,16 @@ class BudgetCost:
             Per budget, resource by resource: the cost of every run, the budget
             and the indices of all runs.
         """
-        # The prior and the factors are read on the first call, and again for another prior
-        prior = params.prior
+        # The factors are checked on the first call and again for other factors; the prior is read on the
+        # first call and again for another one. An identity test each, so a call with the same parameters
+        # costs nothing extra
+        factors, prior = params.factors, params.prior
+        if factors is not self._factors_source:
+            self._check_factors(factors)
+            self._factors_source = factors
         if prior is not self._prior_source:
             source = self._prior_source
             if source is None or source.shape != prior.shape or not np.array_equal(source, prior):
-                self._check_factors(params.factors)
                 self._set_prior(prior)
             self._prior_source = prior
         return list(self._evaluate(Y)[0])

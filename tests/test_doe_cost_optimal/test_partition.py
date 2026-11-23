@@ -709,6 +709,14 @@ def test_problems_reported_together(tmp_path):
             with pytest.raises(ValueError, match=re.escape(problem)):
                 fn(params.prior, params)
 
+    # Also for one cost function given other factors with the same prior (here none)
+    fn = budget_cost(constraints)
+    params = create_parameters(built(), None)
+    fn(params.prior, params)
+    params = create_parameters([*built()[:1], built(20)[1], *built()[2:]], None)
+    with pytest.raises(ValueError, match=re.escape("factor 1 ('B') has max 20 in the parameters")):
+        fn(params.prior, params)
+
 
 #######################################################################
 # Inside CODEX
