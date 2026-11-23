@@ -920,8 +920,9 @@ class BudgetCost:
     constraints and where the walk starts after the prior when it is sent to
     another process.
 
-    On its first call it walks the prior in `params.prior` and keeps where the
-    new runs start: in the partition after the prior's last one, or in the last
+    On its first call it checks that the factors in `params` are those of the
+    constraints, walks the prior in `params.prior` and keeps where the new runs
+    start: in the partition after the prior's last one, or in the last
     partition if the prior reaches it. Until then, its costmap treats the whole
     design as new runs.
 
@@ -1098,8 +1099,36 @@ class BudgetCost:
             and the indices of all runs.
         """
         if not self._prior_set:
+            self._check_factors(params.factors)
             self._set_prior(params.prior)
         return list(self._evaluate(Y)[0])
+
+    def _check_factors(self, factors) -> None:
+        """
+        The factors given to create_parameters must be those the constraints were built for:
+        the same number, in the same order, with the same name, type, range, levels and coordinates
+        (everything the costs depend on; not the ratio or grouping).
+        """
+        ours = self.budget_constraints.factors
+        for i, (theirs, mine) in enumerate(zip(factors, ours, strict=False)):
+            for field in ("name", "type", "min", "max", "levels", "coords_"):
+                a, b = getattr(theirs, field), getattr(mine, field)
+                if (a is None) != (b is None) or (a is not None and not np.array_equal(np.asarray(a), np.asarray(b))):
+                    raise ValueError(
+                        f"The factors given to create_parameters differ from those of the budget constraints: "
+                        f"factor {i} ({str(mine.name)!r}) has {field.rstrip('_')} {a!r} in the parameters and "
+                        f"{b!r} in the budget constraints"
+                    )
+        if len(factors) != len(ours):
+            i = min(len(factors), len(ours))
+            which = (
+                f"factor {i} ({str(ours[i].name)!r}) of the budget constraints is not in the parameters"
+                if len(factors) < len(ours)
+                else f"factor {i} ({str(factors[i].name)!r}) of the parameters is not in the budget constraints"
+            )
+            raise ValueError(
+                f"The factors given to create_parameters differ from those of the budget constraints: {which}"
+            )
 
     def costmap(self, Y: np.ndarray) -> Costmap:
         """

@@ -1,4 +1,5 @@
 import itertools
+import re
 import warnings
 from multiprocessing.reduction import ForkingPickler
 
@@ -641,6 +642,32 @@ def test_problems_reported_together(tmp_path):
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
     with pytest.raises(ValueError, match="partition 1 has no budget of its own in any resource"):
         BudgetConstraints(resources, factors)
+
+    # The factors given to create_parameters must be those of the constraints, the implied mixture component aside
+    def built(max_b=10):
+        return [
+            Factor("A", type="categorical", levels=["x", "y"]),
+            Factor("B", type="continuous", min=0, max=max_b),
+            Factor("M1", type="mixture", levels=[0, 0.5, 1]),
+            Factor("M2", type="mixture", levels=[0, 0.5, 1]),
+        ]
+
+    rest = Factor("M3", type="mixture", levels=[0, 0.5, 1])
+    resources = [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"A": 1, "M3": 2})])]
+    constraints = BudgetConstraints(resources, built(), mixture_rest=rest)
+    for factors, problem in (
+        ([*built()[:1], built(20)[1], *built()[2:]], "factor 1 ('B') has max 20 in the parameters and 10 in"),
+        (built()[1::-1] + built()[2:], "factor 0 ('A') has name 'B' in the parameters and 'A' in"),
+        (built()[:3], "factor 3 ('M2') of the budget constraints is not in the parameters"),
+        (built(), None),
+    ):
+        params = create_parameters(factors, None)
+        fn = budget_cost(constraints)
+        if problem is None:
+            fn(params.prior, params)
+        else:
+            with pytest.raises(ValueError, match=re.escape(problem)):
+                fn(params.prior, params)
 
 
 #######################################################################
