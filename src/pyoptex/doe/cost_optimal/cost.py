@@ -13,8 +13,8 @@ import pandas as pd
 
 from ...utils.design import decode_design
 from .costmap import Costmap
-from .partition.kernels import _category_arrays, _cost
 from .partition.resources import CATEGORIES, BudgetConstraints, CostComponent, Resource  # noqa: F401
+from .partition.walk import _category_arrays, _cost
 from .utils import Factor
 
 
@@ -898,18 +898,7 @@ def max_changes_cost(factor, factors, max_changes):
 
 
 # The cost function framework: any cost problem described as BudgetConstraints (resources, partitioned
-# budgets and startup, transition, execution and shutdown components), costed by the kernels in partition/
-
-
-class _LastCall:
-    """The design and results of the most recent evaluation of a cost function. Never sent to another process."""
-
-    def __init__(self) -> None:
-        self.Y: np.ndarray | None = None
-        self.results: tuple = ()
-
-    def __reduce__(self):
-        return (_LastCall, ())
+# budgets and startup, transition, execution and shutdown components), costed by the walk in partition/
 
 
 class BudgetCost:
@@ -951,7 +940,7 @@ class BudgetCost:
         self.budget_constraints = bc
         n_resources = bc.budgets.shape[0]
 
-        # pyoptex's decorator decodes the design before the kernels see it. Without categorical factors
+        # pyoptex's decorator decodes the design before the walk sees it. Without categorical factors
         # there is nothing to decode, and the decorator would have no layer to put its note on
         if any(f.is_categorical for f in bc.factors):
             self._fn = cost_fn(
@@ -986,7 +975,8 @@ class BudgetCost:
 
         # Where the walk starts after the prior, the same for every design: set on the first call, from
         # the prior in the parameters. Until then, the whole design is new runs
-        self._last = _LastCall()
+        self._last_Y: np.ndarray | None = None
+        self._last_results: tuple = ()
         self._prior_set = False
         self._nprior = 0
         self._prior_args: tuple = (
@@ -1038,7 +1028,7 @@ class BudgetCost:
                 np.ascontiguousarray(charged[:, :, :start_run]),
                 np.ascontiguousarray(partitions[:start_run]),
             )
-            self._last = _LastCall()  # The prior alone was evaluated without the state above
+            self._last_Y = None  # The prior alone was evaluated without the state above
         self._prior_set = True
 
     def _evaluate(self, Y: np.ndarray) -> tuple:
@@ -1050,9 +1040,8 @@ class BudgetCost:
         # A copy in C order: numba would compile again for another layout, and the copy keeps the cache
         # independent of the caller's array, which CODEX changes in place
         Y = np.array(Y, dtype=np.float64, order="C")
-        last = self._last
-        if last.Y is not None and last.Y.shape == Y.shape and np.array_equal(last.Y, Y):
-            return last.results
+        if self._last_Y is not None and self._last_Y.shape == Y.shape and np.array_equal(self._last_Y, Y):
+            return self._last_results
         if len(Y) < self._nprior:
             raise ValueError(f"The design must start with the {self._nprior} runs of the prior, but has {len(Y)} runs")
 
@@ -1074,8 +1063,8 @@ class BudgetCost:
                 f"only takes its levels; give it one of them, or add that value as a level with its costs"
             )
 
-        last.Y, last.results = Y, (costs, charged, partitions, left_after)
-        return last.results
+        self._last_Y, self._last_results = Y, (costs, charged, partitions, left_after)
+        return self._last_results
 
     def __call__(self, Y: np.ndarray, params) -> list[tuple[np.ndarray, float, np.ndarray]]:
         costs: list[tuple[np.ndarray, float, np.ndarray]] = self._fn(Y, params)

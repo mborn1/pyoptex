@@ -1,6 +1,6 @@
 """
-Module for the numba kernels of the cost function framework: they cost every run
-and walk the partitions of the budget, for
+Module for the walk of the cost function framework, in numba: the level of every run,
+its cost per category, and the walk over the partitions of the budget, for
 :py:func:`budget_cost <pyoptex.doe.cost_optimal.cost.budget_cost>`.
 """
 
