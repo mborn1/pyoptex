@@ -571,8 +571,9 @@ atmosphere, and ends by cooling it down. Between runs, the temperature and the a
 changed at the same time, and the furnace is left to stabilise. A run takes ten minutes of loading
 plus its duration. Next to time, the experiment has a single budget of money: a day in the furnace
 costs 150 EUR, and every run costs its gas. Two runs of a pilot day, a short day of five hours,
-are already done. The pilot day is over, so it is the first partition of the time budget with the
-300 minutes it had, and no new run fits in it any more.
+are already done: they are the prior. The pilot day is the first partition of the time budget, with
+the 300 minutes it really had, so that the walk puts the two runs on it; the new runs start on the
+next day, as they always do after a prior.
 
 The :ref:`cust_cost_framework` describes this without writing a cost function: one resource
 per budget, and one cost component per thing that costs time or money.
@@ -604,7 +605,10 @@ per budget, and one cost component per thing that costs time or money.
 >>> ])
 >>>
 >>> budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
->>> cost_fn = budget_cost(budget_constraints, prior=prior)
+>>> cost_fn = budget_cost(budget_constraints)
+>>>
+>>> fn = default_fn(nsims, factors, cost_fn, metric, Y2X)
+>>> params = create_parameters(factors, fn, prior=prior)
 
 After the optimization, the costmap gives the day of every run.
 

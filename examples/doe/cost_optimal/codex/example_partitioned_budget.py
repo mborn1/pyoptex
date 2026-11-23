@@ -15,8 +15,8 @@ except ImportError:
 # Library imports
 from pyoptex._seed import set_seed
 from pyoptex.doe.cost_optimal import Factor
-from pyoptex.doe.cost_optimal.budget import BudgetConstraints, CostComponent, Resource, budget_cost
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
+from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Resource, budget_cost
 from pyoptex.doe.cost_optimal.metric import Dopt
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 
@@ -39,7 +39,7 @@ log_checkpoint("model_shape", list(model.shape))
 # Define the criterion for optimization
 metric = Dopt()
 
-# Define the prior design for augmentation: two runs of a pilot day, which is over
+# Define the prior design for augmentation: two runs of a pilot day
 prior = pd.DataFrame([[175, 20, "nitrogen"], [200, 20, "nitrogen"]], columns=["temperature", "duration", "atmosphere"])
 
 
@@ -55,8 +55,9 @@ purge = pd.DataFrame(
     columns=["nitrogen", "argon", "air"],
 )
 
-# Time: the pilot day (a short day of five hours, so no new run fits in it any more),
-# then five days of eight hours; time left on a day cannot be carried over
+# Time: the pilot day with the 300 minutes it really had (so the walk puts the prior's two runs on it;
+# the new runs start on the next day), then five days of eight hours; time left on a day cannot be
+# carried over
 time_resource = Resource(
     "time",
     unit="min",

@@ -11,10 +11,10 @@ from pyoptex._seed import set_seed
 
 pytestmark = pytest.mark.filterwarnings("ignore:Metric is .*:UserWarning")
 from pyoptex.doe.cost_optimal import Factor
-from pyoptex.doe.cost_optimal.budget import BudgetConstraints, CostComponent, Resource, budget_cost
-from pyoptex.doe.cost_optimal.budget.cost import _cost
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
+from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Resource, budget_cost
 from pyoptex.doe.cost_optimal.metric import Dopt
+from pyoptex.doe.cost_optimal.partition.kernels import _cost
 from pyoptex.utils.design import encode_design
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
@@ -247,7 +247,7 @@ def encoded(factors, levels, params):
     return encode_design(decoded.reshape(len(levels), len(factors)), params.effect_types, coords=params.coords)
 
 
-def test_budget_cost_equals_definition():
+def test_cost_equals_definition():
     """The cost function, its tuples and its costmap equal the definition, over generated problems."""
     rng = np.random.default_rng(42)
     seen = set()
@@ -648,7 +648,7 @@ def test_problems_reported_together(tmp_path):
 #######################################################################
 
 
-def test_budget_codex():
+def test_codex_snapshot():
     """The example: a cost-optimal design with daily time budgets, a money budget and a prior."""
     ref = load_reference("doe_cost_optimal/partitioned_budget")
     set_seed(42)

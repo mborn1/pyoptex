@@ -69,7 +69,7 @@ class Resource:
         A single number for one budget for the whole experiment, or one entry
         per partition of the budget (a day, a batch of material). None means
         the partition gets what was left at the end of the previous one.
-    components : list(:py:class:`CostComponent <pyoptex.doe.cost_optimal.budget.CostComponent>`)
+    components : list(:py:class:`CostComponent <pyoptex.doe.cost_optimal.partition.resources.CostComponent>`)
         The cost components of this resource.
     unit : str
         The unit of the resource, for display.
@@ -89,7 +89,7 @@ class Resource:
 class BudgetConstraints:
     """
     The complete description of the costs and budgets of an experiment, the
-    input of :py:func:`budget_cost <pyoptex.doe.cost_optimal.budget.budget_cost>`.
+    input of :py:func:`budget_cost <pyoptex.doe.cost_optimal.cost.budget_cost>`.
     All problems in the description are collected and raised as one ValueError.
 
     Attributes
@@ -117,7 +117,7 @@ class BudgetConstraints:
         """
         Parameters
         ----------
-        resources : list(:py:class:`Resource <pyoptex.doe.cost_optimal.budget.Resource>`)
+        resources : list(:py:class:`Resource <pyoptex.doe.cost_optimal.partition.resources.Resource>`)
             The resources.
         factors : list(:py:class:`Factor <pyoptex.doe.cost_optimal.utils.Factor>`)
             The factors of the design.
@@ -313,7 +313,7 @@ class BudgetConstraints:
         -------
         data : dict
             The description, read back by
-            :py:meth:`from_dict <pyoptex.doe.cost_optimal.budget.BudgetConstraints.from_dict>`.
+            :py:meth:`from_dict <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints.from_dict>`.
         """
         names = [str(f.name) for f in self.factors] + ([str(self.mixture_rest.name)] if self.mixture_rest else [])
         aggregations = {v: k for k, v in AGGREGATIONS.items()}
@@ -352,7 +352,7 @@ class BudgetConstraints:
     def from_dict(cls, data: dict, factors: Sequence[Factor]) -> "BudgetConstraints":
         """
         Build the constraints from the output of
-        :py:meth:`to_dict <pyoptex.doe.cost_optimal.budget.BudgetConstraints.to_dict>`.
+        :py:meth:`to_dict <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints.to_dict>`.
 
         Parameters
         ----------
@@ -363,7 +363,7 @@ class BudgetConstraints:
 
         Returns
         -------
-        budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.budget.BudgetConstraints>`
+        budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints>`
             The constraints.
         """
         resources = [

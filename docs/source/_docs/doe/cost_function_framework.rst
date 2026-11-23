@@ -20,9 +20,10 @@ time of changing between runs. Many experiments are constrained in more ways at 
 
 The cost function framework builds a cost function for such a problem from a description of
 the resources, their budgets and their cost components, without writing a cost function. The
-result is an ordinary cost function for CODEX, used like any other.
+result is an ordinary cost function for CODEX, used like any other, and it is imported from the
+same place as the native cost functions.
 
->>> from pyoptex.doe.cost_optimal.budget import (
+>>> from pyoptex.doe.cost_optimal.cost import (
 >>>     BudgetConstraints, CostComponent, Resource, budget_cost
 >>> )
 
@@ -31,7 +32,7 @@ A complete script is found in :ref:`cost_partitioned`.
 Resources and budgets
 ---------------------
 
-A :py:class:`Resource <pyoptex.doe.cost_optimal.budget.Resource>` has a name, a budget, a
+A :py:class:`Resource <pyoptex.doe.cost_optimal.partition.resources.Resource>` has a name, a budget, a
 unit for display, and a list of cost components. The budget is either a single number, for one
 budget for the whole experiment, or one entry per partition. An entry of `None` means that the
 partition gets what was left at the end of the previous partition. For example, two sites over
@@ -57,7 +58,7 @@ and one for all partitions that share a carried-over budget.
 Cost components
 ---------------
 
-A :py:class:`CostComponent <pyoptex.doe.cost_optimal.budget.CostComponent>` belongs to one
+A :py:class:`CostComponent <pyoptex.doe.cost_optimal.partition.resources.CostComponent>` belongs to one
 of four categories, which say when it is charged:
 
 * **startup**: the first run of a partition (heating up, setting up).
@@ -97,7 +98,9 @@ The cost of a factor is one of:
 
 The levels of a factor are its `levels`, or its minimum, middle and maximum when none are given.
 A function is called once per level (or pair of levels) when the constraints are built, so it costs
-nothing during the optimization.
+nothing during the optimization. Levels can be as fine as needed, but they are also the values
+CODEX tries, and a transition table has levels × levels entries, so fine grids suit per-level costs
+better than transitions.
 
 >>> def change_temperature(a, b):
 >>>     # Minutes to heat (1 minute per 2 degrees) or cool (1 minute per degree)
@@ -115,7 +118,8 @@ nothing during the optimization.
 
 Unlike :py:func:`level_parallel_worker_cost <pyoptex.doe.cost_optimal.cost.level_parallel_worker_cost>`,
 the diagonal of a transition table counts: it is the cost of a transition when the level stays the
-same, the per-level version of the base cost.
+same, the per-level version of the base cost. A transition that must never happen is a resource of
+its own, whose only cost is 1 per such change, with a budget of 0.5.
 
 A run can only take the levels of a factor with costs: a value in between (in a prior, for example)
 raises an error.
@@ -159,9 +163,9 @@ must be named after a component of the resource.
 Building the cost function
 --------------------------
 
-:py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.budget.BudgetConstraints>` checks the whole
+:py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints>` checks the whole
 description at once and raises one error that lists every problem it finds.
-:py:func:`budget_cost <pyoptex.doe.cost_optimal.budget.budget_cost>` then creates the cost function.
+:py:func:`budget_cost <pyoptex.doe.cost_optimal.cost.budget_cost>` then creates the cost function.
 The factors come from the constraints, so the cost function does not take them.
 
 >>> budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
@@ -169,7 +173,7 @@ The factors come from the constraints, so the cost function does not take them.
 
 `budget_constraints.to_dict()` gives a description in plain lists and numbers (the tables, not
 the functions or workbooks they came from), which
-:py:meth:`BudgetConstraints.from_dict <pyoptex.doe.cost_optimal.budget.BudgetConstraints.from_dict>`
+:py:meth:`BudgetConstraints.from_dict <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints.from_dict>`
 reads back.
 
 The costmap
@@ -186,21 +190,30 @@ state): the partition of every run, and what every run is charged per resource a
 A prior
 -------
 
-With a prior (see :ref:`cust_augment`), pass the same prior to the cost function. The prior's runs
-are the first runs of the walk, and the new runs continue the prior's last partition as long as they
-fit (what is left of a batch of material, for example).
+A prior (see :ref:`cust_augment`) is given once, to
+:py:func:`create_parameters <pyoptex.doe.cost_optimal.codex.create_parameters>`, and the cost function
+takes it from the parameters on its first call.
 
->>> cost_fn = budget_cost(budget_constraints, prior=prior)
+>>> cost_fn = budget_cost(budget_constraints)
+>>> fn = default_fn(nsims, factors, cost_fn, metric, Y2X)
+>>> params = create_parameters(factors, fn, prior=prior)
 
-The walk decides which partition each prior run was in, from the budgets. To make the prior land on
-the days it was really run, give those partitions the budgets they really had: a short day its real
-hours, a day that ran over what it used. A day that is over, such as the last day of the prior, gets
-the budget it used, so that no new run fits in it. If the prior already reaches the last partition,
-a warning says how much budget is left there.
+The walk places the prior's runs from the budgets, and every partition of the prior is closed: the new
+runs start, with a startup, in the partition after the prior's last one. To make the prior land on the
+days it was really run, give those partitions the budgets they really had: a short day its real hours,
+a day that ran over what it used. A prior day's budget that is smaller than what its runs really cost
+moves the prior's runs to a later day.
 
-When the cost function is built, it checks whether even the cheapest possible run (the cheapest
-transition, execution and shutdown) still fits in the prior's last partition. If not, the prior's
-costs are final, and every design is costed from the first new run on, in the next partition.
+* A budget that is carried over (`None`, or a single number) continues with what the prior left, so
+  money and material need nothing extra.
+* An experiment with a single partition continues it anyway, because the last partition takes all
+  remaining runs. If the prior reaches the last of several partitions, the new runs continue it too,
+  and a warning says how much budget is left there.
+* To continue a day that is not over, give its remaining time a partition of its own, which charges a
+  startup again.
+
+A cost function that was never called treats the whole design as new runs in its costmap;
+`create_parameters` calls it on the prior, so from then on the costmap knows the prior.
 
 Mixtures
 --------
