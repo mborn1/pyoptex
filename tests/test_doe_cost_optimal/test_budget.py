@@ -304,6 +304,12 @@ def test_budget_cost_equals_definition():
                 np.testing.assert_array_equal(costmap.partition_ids, ref[1])
                 np.testing.assert_array_equal(costmap.cost, ref[0].sum(axis=1))
                 np.testing.assert_array_equal(costmap.start, np.cumsum(ref[0].sum(axis=1), axis=1) - ref[0].sum(axis=1))
+                # Within its partition, a run starts after the earlier runs of that partition
+                cost, ids = ref[0].sum(axis=1), ref[1]
+                partition_start = np.zeros((n_res, len(ids)))
+                for i in range(len(ids)):
+                    partition_start[:, i] = cost[:, :i][:, ids[:i] == ids[i]].sum(axis=1)
+                np.testing.assert_allclose(costmap.partition_start, partition_start, atol=1e-9)
 
     # The prior's partitions are final. Execution 10 and a shutdown of 30 for p and 5 for q: the prior [p] uses
     # all of day 0, and a new q run that would fit there (10 + 10 + 5) starts day 1 instead. Execution 1 and
@@ -523,6 +529,36 @@ def test_problems_reported_together(tmp_path):
             "Z": ([1, 2], {"heat": [1, 1]}, {}),
         },
     )
+
+    # A workbook whose tables are wrong in every way the reader checks, one table each
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "A"
+    for row in (
+        [None, "x", "y", "z"],
+        [None, 1, 2, 3],  # A row without a name
+        [],
+        [None, "x", "y", "z"],
+        ["fuel", 1, 2, 3, 4],  # A value in a column without a label
+        [],
+        [None, "x", "y", "z"],
+        ["fuel", 1, "two", 3],  # A cell that is not a number
+        [],
+        ["swap", "x", "y", "z"],
+        ["x", 0, 1, 1],
+        ["y", 1, 0, 1],
+        ["w", 1, 1, 0],  # The side differs from the top
+        [],
+        [None, "x", "y", "z"],
+        ["fuel", 1, 2, 3],
+        [],
+        [None, "x", "y", "z"],
+        ["fuel", 1, 2, 3],  # The same component again
+    ):
+        ws.append(row)
+    wb.save(tmp_path / "money.xlsx")
+    sheet_a = "sheet 'A' of " + str(tmp_path / "money.xlsx")
+
     resources = [
         Resource(
             "time",
@@ -537,13 +573,29 @@ def test_problems_reported_together(tmp_path):
                 CostComponent("function", "execution", aggregation="sequential", costs={"T": lambda v: 1 / (v - 40)}),
             ],
         ),
-        Resource("money", budget=[10, 20], components=[]),
+        Resource(
+            "money",
+            budget=[10, 20],
+            workbook=tmp_path / "money.xlsx",
+            components=[
+                CostComponent("fuel", "execution", aggregation="sequential", costs={"A": 1}),
+                CostComponent(
+                    "repeat",
+                    "execution",
+                    aggregation="sequential",
+                    costs={"A": pd.Series([1, 2, 3, 4], index=["x", "y", "z", "x"])},
+                ),
+                CostComponent("grid", "transition", aggregation="sequential", costs={"T": [1, 2, 3]}),
+                CostComponent("short", "execution", aggregation="sequential", costs={"T": [1, 2]}),
+                CostComponent("nan", "execution", aggregation="sequential", costs={"T": [1, np.nan, 3]}),
+            ],
+        ),
         Resource("material", budget=[None, 0, None], workbook=tmp_path / "missing.xlsx", components=[]),
     ]
     with pytest.raises(ValueError) as e:
         BudgetConstraints(resources, factors)
     message = str(e.value)
-    for problem in (
+    expected = (
         "unknown factor 'Q'",
         "component 'run': has factor costs, so it needs an aggregation",
         "unknown category 'shutdwn'",
@@ -560,8 +612,20 @@ def test_problems_reported_together(tmp_path):
         + ", which is not a component of resource 'time'",
         "factor 'A': the labels miss the levels ['z']",
         "the labels ['w'] are not levels of the factor",
-    ):
+        f"{sheet_a}: a table without labels in its top row or its first column",
+        f"{sheet_a}: a value in a column without a label",
+        f"{sheet_a}: the first table has cells that are not numbers",
+        f"{sheet_a}: the grid 'swap' must have the same levels down its side as across its top",
+        f"{sheet_a}: the component 'fuel' appears twice",
+        "component 'fuel': factor 'A' has costs both in the workbook and in costs",
+        "component 'repeat', factor 'A': the labels repeat the levels ['x']",
+        "component 'grid', factor 'T': the array has shape (3,), but must have shape (3, 3)",
+        "component 'short', factor 'T': the array has shape (2,), but must have shape (3,)",
+        "component 'nan', factor 'T': the costs must be finite numbers",
+    )
+    for problem in expected:
         assert problem in message, f"{problem!r} not in\n{message}"
+    assert message.startswith(f"The budget constraints have {len(expected)} problem(s)"), message
 
     # Nothing decides where a partition starts if every resource carries its budget over
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]

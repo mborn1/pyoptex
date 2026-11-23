@@ -44,19 +44,22 @@ def _same_label(label: Any, value: Any) -> bool:
 
 def _label_order(labels: Sequence, values: Sequence, what: str) -> tuple[list[int] | None, list[str]]:
     """The position of each level among the labels, or the problems with the labels."""
-    order = []
+    order, missing, repeated = [], [], []
     for v in values:
         matches = [i for i, label in enumerate(labels) if _same_label(label, v)]
         order.append(matches[0] if len(matches) == 1 else -1)
+        if len(matches) == 0:
+            missing.append(v)
+        elif len(matches) > 1:
+            repeated.append(v)
     problems = []
-    missing = [v for v, i in zip(values, order, strict=True) if i < 0]
     unknown = [label for label in labels if not any(_same_label(label, v) for v in values)]
     if len(missing) > 0:
         problems.append(f"the {what} miss the levels {missing}")
+    if len(repeated) > 0:
+        problems.append(f"the {what} repeat the levels {repeated}")
     if len(unknown) > 0:
         problems.append(f"the {what} {unknown} are not levels of the factor (levels {list(values)})")
-    if len(labels) != len(values) and len(missing) == 0 and len(unknown) == 0:
-        problems.append(f"the {what} repeat a level")
     return (order if len(problems) == 0 else None), problems
 
 
