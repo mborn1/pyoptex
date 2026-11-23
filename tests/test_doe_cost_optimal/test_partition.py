@@ -683,10 +683,10 @@ def test_problems_reported_together(tmp_path):
         BudgetConstraints(resources, factors)
 
     # The factors given to create_parameters must be those of the constraints, the implied mixture component aside
-    def built(max_b=10):
+    def built(max_b=10, type_b="continuous"):
         return [
             Factor("A", type="categorical", levels=["x", "y"]),
-            Factor("B", type="continuous", min=0, max=max_b),
+            Factor("B", type=type_b, min=0, max=max_b),
             Factor("M1", type="mixture", levels=[0, 0.5, 1]),
             Factor("M2", type="mixture", levels=[0, 0.5, 1]),
         ]
@@ -699,6 +699,7 @@ def test_problems_reported_together(tmp_path):
         (built()[1::-1] + built()[2:], "factor 0 ('A') has name 'B' in the parameters and 'A' in"),
         (built()[:3], "factor 3 ('M2') of the budget constraints is not in the parameters"),
         (built(), None),
+        (built(type_b="cont"), None),
     ):
         params = create_parameters(factors, None)
         fn = budget_cost(constraints)

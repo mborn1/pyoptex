@@ -1119,12 +1119,20 @@ class BudgetCost:
         """
         The factors given to create_parameters must be those the constraints were built for:
         the same number, in the same order, with the same name, type, range, levels and coordinates
-        (everything the costs depend on; not the ratio or grouping).
+        (everything the costs depend on; not the ratio or grouping). The type is compared by kind,
+        as pyoptex reads it: 'cont' and 'continuous' are the same.
         """
+
+        def kind(f):
+            return "mixture" if f.is_mixture else "continuous" if f.is_continuous else "categorical"
+
         ours = self.budget_constraints.factors
         for i, (theirs, mine) in enumerate(zip(factors, ours, strict=False)):
             for field in ("name", "type", "min", "max", "levels", "coords_"):
-                a, b = getattr(theirs, field), getattr(mine, field)
+                if field == "type":
+                    a, b = kind(theirs), kind(mine)
+                else:
+                    a, b = getattr(theirs, field), getattr(mine, field)
                 if (a is None) != (b is None) or (a is not None and not np.array_equal(np.asarray(a), np.asarray(b))):
                     raise ValueError(
                         f"The factors given to create_parameters differ from those of the budget constraints: "
