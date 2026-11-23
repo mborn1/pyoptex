@@ -231,6 +231,27 @@ class BudgetConstraints:
                     f"possible factor part is {self.component_min_costs[i]:g}, and must not be negative"
                 )
 
+        # With costs, the implied mixture component only takes its levels: so must every remainder that one level
+        # per mixture factor can leave (the sums built factor by factor, rounded, so the set stays small)
+        rest = len(columns) - 1
+        if (
+            mixture_rest is not None
+            and mixture_rest.is_mixture
+            and any(rest in t and np.any(t[rest] != 0) for t in tables)
+        ):
+            sums = {0.0}
+            for f in self.factors:
+                if f.is_mixture:
+                    sums = {round(s + v, 9) for s in sums for v in np.asarray(f.coords_)[:, 0] if s + v <= 1 + 1e-9}
+            levels = np.asarray(values[rest], dtype=np.float64)
+            missing = sorted({round(1 - s, 9) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9)})
+            if len(missing) > 0:
+                problems.append(
+                    f"mixture_rest {mixture_rest.name!r}: the mixture factors leave it the values "
+                    f"{', '.join(f'{v:g}' for v in missing)}, which are not its levels; add them as levels "
+                    f"(with any costs, if a constraint rules those runs out)"
+                )
+
         if len(problems) > 0:
             raise ValueError(
                 f"The budget constraints have {len(problems)} problem(s):\n" + "\n".join(f"- {p}" for p in problems)

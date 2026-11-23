@@ -404,15 +404,17 @@ def test_cost_equals_definition():
     with pytest.raises(ValueError, match=r"Run 0 \(of the prior\) has the value 2.5"):
         budget_cost(constraints)(prior, params._replace(prior=prior))
 
-    # The implied mixture component only takes its levels too
-    factors = [Factor("M1", type="mixture", levels=[0, 0.25, 0.5, 0.75, 1]), Factor("M2", type="mixture")]
-    rest = Factor("M3", type="mixture", levels=[0, 0.5, 1])
+    # The implied mixture component only takes its levels too. The description gives it every remainder the
+    # levels of the mixture factors leave, so only a value off those levels (M1 has no costs) leaves another
+    grid = [0, 0.25, 0.5, 0.75, 1]
+    factors = [Factor("M1", type="mixture", levels=grid), Factor("M2", type="mixture", levels=grid)]
+    rest = Factor("M3", type="mixture", levels=grid)
     constraints = BudgetConstraints(
         [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"M3": 1})])], factors, mixture_rest=rest
     )
     params = create_parameters(factors, None)
-    with pytest.raises(ValueError, match="the value 0.25 for 'M3'"):
-        budget_cost(constraints)(np.array([[0.25, 0.5]]), params)
+    with pytest.raises(ValueError, match="the value 0.2 for 'M3'"):
+        budget_cost(constraints)(np.array([[0.3, 0.5]]), params)
 
     # A design in Fortran order (as DataFrame.to_numpy() gives without categorical factors) is costed by
     # the same compiled kernel
@@ -577,6 +579,8 @@ def test_problems_reported_together(tmp_path):
     factors = [
         Factor("A", type="categorical", levels=["x", "y", "z"]),
         Factor("T", type="continuous", min=20, max=60, levels=[20, 40, 60]),
+        Factor("M1", type="mixture", levels=[0, 0.25, 0.5, 0.75, 1]),
+        Factor("M2", type="mixture", levels=[0, 0.25, 0.5, 0.75, 1]),
     ]
     write_workbook(
         tmp_path / "time.xlsx",
@@ -645,13 +649,15 @@ def test_problems_reported_together(tmp_path):
                 CostComponent("grid", "transition", aggregation="sequential", costs={"T": [1, 2, 3]}),
                 CostComponent("short", "execution", aggregation="sequential", costs={"T": [1, 2]}),
                 CostComponent("nan", "execution", aggregation="sequential", costs={"T": [1, np.nan, 3]}),
+                # The mixture factors in steps of a quarter leave the rest quarters that are not its levels
+                CostComponent("blend", "execution", aggregation="sequential", costs={"M3": [1, 2, 3]}),
             ],
         ),
         Resource("material", budget=[None, 0, None], workbook=tmp_path / "missing.xlsx", components=[]),
         Resource("energy", budget=[], components=[]),
     ]
     with pytest.raises(ValueError) as e:
-        BudgetConstraints(resources, factors)
+        BudgetConstraints(resources, factors, mixture_rest=Factor("M3", type="mixture", levels=[0, 0.5, 1]))
     message = str(e.value)
     expected = (
         "unknown factor 'Q'",
@@ -681,6 +687,8 @@ def test_problems_reported_together(tmp_path):
         "component 'grid', factor 'T': the array has shape (3,), but must have shape (3, 3)",
         "component 'short', factor 'T': the array has shape (2,), but must have shape (3,)",
         "component 'nan', factor 'T': the costs must be finite numbers",
+        "mixture_rest 'M3': the mixture factors leave it the values 0.25, 0.75, which are not its levels; "
+        "add them as levels (with any costs, if a constraint rules those runs out)",
     )
     for problem in expected:
         assert problem in message, f"{problem!r} not in\n{message}"
