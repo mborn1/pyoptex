@@ -145,11 +145,13 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     The arguments other than Y are tuples: `columns` (mixture_cols, cost_indices, n_levels,
     used), each category (base_cost, cost_matrix, cost_agg_mode, non_zero_costs), `budget`
     (budgets, min_shutdown, tuple_of, tuple_budgets) and `prior` (start_run, start_partition,
-    left, prior_charged, prior_partitions): where the walk starts after the prior.
+    left, prior_charged, prior_partitions, prior_Y): where the walk starts after the prior, and the
+    decoded runs of the prior before it.
 
-    Returns the costs (one tuple per budget), what every run is charged per resource and
-    category, the partition of every run, what is left at the end of every partition, and
-    the first run and column whose value is not one of its levels (-1, -1 if none).
+    Returns the cost of every run per budget given (a row per tuple), the indices of all runs,
+    what every run is charged per resource and category, the partition of every run, what is
+    left at the end of every partition, the first run and column whose value is not one of its
+    levels (-1, -1 if none), and the first run that differs from that run of the prior (-1 if none).
 
     The categories are numbered in the order of `CATEGORIES`: 0 startup (charged to the first
     run of a partition), 1 transition (every later run), 2 execution (every run) and
@@ -157,7 +159,7 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     """
     mixture_cols, cost_indices, n_levels, used = columns
     budgets, min_shutdown, tuple_of, tuple_budgets = budget
-    start_run, start_partition, left, prior_charged, prior_partitions = prior
+    start_run, start_partition, left, prior_charged, prior_partitions, prior_Y = prior
     n_resources, n_partitions = budgets.shape
     N = Y.shape[0]
 
@@ -171,6 +173,16 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     available = np.empty(n_resources)
     total = np.empty(n_resources)
     bad_run, bad_col = -1, -1
+
+    # The design starts with the prior, whose charges and partitions are kept (the caller raises an error)
+    bad_prior = -1
+    for i in range(min(start_run, N)):
+        for j in range(Y.shape[1]):
+            if np.abs(Y[i, j] - prior_Y[i, j]) > 1e-9:
+                bad_prior = i
+                break
+        if bad_prior >= 0:
+            break
 
     if N > start_run:
         Ynew = Y[start_run:]
@@ -249,9 +261,8 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
                 charged[rsc, 0, i] + charged[rsc, 1, i] + charged[rsc, 2, i] + charged[rsc, 3, i]
             )
     runs = np.arange(N)
-    costs = [(cc[i], tuple_budgets[i], runs) for i in range(tuple_budgets.size)]
 
-    return costs, charged, partitions, left_after, bad_run, bad_col
+    return cc, runs, charged, partitions, left_after, bad_run, bad_col, bad_prior
 
 
 def _category_arrays(bc: BudgetConstraints, category: int) -> tuple:

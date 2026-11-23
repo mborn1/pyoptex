@@ -276,11 +276,15 @@ class BudgetConstraints:
     def _budgets(resources: Sequence[Resource], problems: list[str]) -> np.ndarray:
         """The budget of every resource in every partition, nan where it is carried over."""
         entries = [list(r.budget) if isinstance(r.budget, (list, tuple, np.ndarray)) else [r.budget] for r in resources]
-        n_partitions = max((len(e) for e in entries), default=1)
+        n_partitions = max([len(e) for e in entries] + [1])
         budgets = np.full((len(resources), n_partitions), np.nan)
         own = np.zeros((len(resources), n_partitions), dtype=np.bool_)
         for r, (resource, e) in enumerate(zip(resources, entries, strict=True)):
             where = f"resource {resource.name!r}"
+            if len(e) == 0:
+                problems.append(f"{where}: has no budgets")
+                own[r] = True  # Reported; no further problems about its partitions
+                continue
             if len(e) not in (1, n_partitions):
                 problems.append(
                     f"{where}: has {len(e)} budgets, but must have one, or one per partition ({n_partitions})"

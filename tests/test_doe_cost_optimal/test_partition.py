@@ -346,6 +346,29 @@ def test_cost_equals_definition():
         assert partition.tolist() == expected_partitions
         seen |= s
 
+    # One cost function used with parameters without, with and again without a prior costs as fresh ones do
+    # (with the prior [p] the run q starts day 1, without it both runs fit in day 0)
+    components = [
+        CostComponent("run", "execution", 10),
+        CostComponent("clean", "shutdown", aggregation="sequential", costs={"A": [30, 5]}),
+    ]
+    constraints = BudgetConstraints([Resource("r", [40, 40], components)], factors)
+    with_prior = params._replace(prior=encoded(factors, np.array([[0]]), params))
+    Y = encoded(factors, np.array([[0], [1]]), params)
+    fn = budget_cost(constraints)
+    for p in (params, with_prior, params):
+        for (c, m, _), (c0, m0, _) in zip(fn(Y, p), budget_cost(constraints)(Y, p), strict=True):
+            np.testing.assert_array_equal(c, c0)
+            assert m == m0
+
+    # The prior's charges are kept, so a design must start with the prior
+    with pytest.raises(ValueError, match="Run 0 of the design differs from run 0 of the prior"):
+        fn(encoded(factors, np.array([[1], [1]]), params), with_prior)
+
+    # The returned arrays are kept for the next call, so they cannot be changed
+    with pytest.raises(ValueError, match="read-only"):
+        fn(Y, with_prior)[0][0][0] = 0
+
     # Every path of the definition was taken
     assert seen == {
         "carried-over budget",
@@ -520,6 +543,20 @@ def test_cost_forms(tmp_path):
                 np.testing.assert_array_equal(c, c0)
                 assert m == m0
 
+    # A time covariate reads one tuple: a resource with the same components and one budget of the total time
+    # gives the cost of every run, the sum of the daily tuples
+    components = [
+        CostComponent("heat", "startup", aggregation="parallel", costs={"T": heat_t, "A": 4}),
+        CostComponent("change", "transition", aggregation="parallel", costs={"T": change_t, "A": grid}),
+        CostComponent("run", "execution", 3, "sequential", costs={"B": run_b, "T": run_t}),
+        CostComponent("clean", "shutdown", aggregation="parallel", costs={"A": clean_a}),
+    ]
+    resources = [Resource("time", [60, 60, 60], components), Resource("clock", 180, components)]
+    fn = budget_cost(BudgetConstraints(resources, factors))
+    for n in (1, 5, 12, 30):
+        costs = fn(encoded(factors, rng.integers(0, 3, (n, 3)), params), params)
+        np.testing.assert_allclose(costs[-1][0], np.sum([c for c, _, _ in costs[:-1]], axis=0))
+
 
 #######################################################################
 # Wrong input
@@ -602,6 +639,7 @@ def test_problems_reported_together(tmp_path):
             ],
         ),
         Resource("material", budget=[None, 0, None], workbook=tmp_path / "missing.xlsx", components=[]),
+        Resource("energy", budget=[], components=[]),
     ]
     with pytest.raises(ValueError) as e:
         BudgetConstraints(resources, factors)
@@ -616,6 +654,7 @@ def test_problems_reported_together(tmp_path):
         "resource 'money': has 2 budgets, but must have one, or one per partition (3)",
         "resource 'material': the first budget must be a number",
         "the budget of partition 1 must be a positive number, but is 0",
+        "resource 'energy': has no budgets",
         "the workbook " + str(tmp_path / "missing.xlsx") + " does not exist",
         "the sheet 'Z' of " + str(tmp_path / "time.xlsx") + " is not a factor",
         "encountered 'heatng' on sheet 'T' of "

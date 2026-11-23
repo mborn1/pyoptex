@@ -909,11 +909,12 @@ class BudgetCost:
     constraints and where the walk starts after the prior when it is sent to
     another process.
 
-    On its first call it checks that the factors in `params` are those of the
-    constraints, walks the prior in `params.prior` and keeps where the new runs
-    start: in the partition after the prior's last one, or in the last
-    partition if the prior reaches it. Until then, its costmap treats the whole
-    design as new runs.
+    On its first call, and again for parameters with another prior, it checks
+    that the factors in `params` are those of the constraints, walks the prior
+    in `params.prior` and keeps where the new runs start: in the partition
+    after the prior's last one, or in the last partition if the prior reaches
+    it. Until then, its costmap treats the whole design as new runs. A design
+    must start with the prior, and the returned cost arrays are read-only.
 
     Parameters
     ----------
@@ -968,24 +969,19 @@ class BudgetCost:
         own = ~np.isnan(bc.budgets)
         tuple_of = (np.cumsum(own.ravel()) - 1).reshape(own.shape).astype(np.int64)
         self._budget_args = (bc.budgets, min_shutdown, tuple_of, bc.budgets[own])
+        self._tuple_budgets = [float(b) for b in bc.budgets[own]]
 
         # To decode a design for the costmap, as pyoptex's decorator does
         self._effect_types = np.array([1 if f.is_continuous else len(f.levels) for f in bc.factors], dtype=np.int64)
         self._coords = [f.coords_ for f in bc.factors]
 
         # Where the walk starts after the prior, the same for every design: set on the first call, from
-        # the prior in the parameters. Until then, the whole design is new runs
+        # the prior in the parameters (kept to see whether a later call has another one). Until then,
+        # the whole design is new runs
         self._last_Y: np.ndarray | None = None
         self._last_results: tuple = ()
-        self._prior_set = False
-        self._nprior = 0
-        self._prior_args: tuple = (
-            0,
-            0,
-            np.zeros(n_resources),
-            np.zeros((n_resources, len(CATEGORIES), 0)),
-            np.zeros(0, dtype=np.int64),
-        )
+        self._prior_source: np.ndarray | None = None
+        self._set_prior(np.zeros((0, 0)))
 
     def _set_prior(self, prior: np.ndarray) -> None:
         """
@@ -993,6 +989,16 @@ class BudgetCost:
         """
         bc = self.budget_constraints
         n_resources, n_partitions = bc.budgets.shape
+        self._last_Y = None
+        self._nprior = 0
+        self._prior_args: tuple = (
+            0,
+            0,
+            np.zeros(n_resources),
+            np.zeros((n_resources, len(CATEGORIES), 0)),
+            np.zeros(0, dtype=np.int64),
+            np.zeros((0, len(bc.factors))),
+        )
         if len(prior) > 0:
             Yprior = decode_design(prior, self._effect_types, coords=self._coords)
             self._nprior = len(Yprior)
@@ -1016,8 +1022,8 @@ class BudgetCost:
                         f"{name} {b:g}" for name, b in zip(bc.resource_names, left_after[:, last], strict=True)
                     )
                     warnings.warn(
-                        f"The prior reaches the last partition of the budget, so the new runs all go to that "
-                        f"partition, which has left: {budget_left}",
+                        f"The prior given to create_parameters reaches the last partition of the budget, so the "
+                        f"new runs all go to that partition, which has left: {budget_left}",
                         stacklevel=2,
                     )
 
@@ -1027,9 +1033,9 @@ class BudgetCost:
                 np.ascontiguousarray(left),
                 np.ascontiguousarray(charged[:, :, :start_run]),
                 np.ascontiguousarray(partitions[:start_run]),
+                np.ascontiguousarray(Yprior[:start_run], dtype=np.float64),
             )
             self._last_Y = None  # The prior alone was evaluated without the state above
-        self._prior_set = True
 
     def _evaluate(self, Y: np.ndarray) -> tuple:
         """
@@ -1046,9 +1052,16 @@ class BudgetCost:
             raise ValueError(f"The design must start with the {self._nprior} runs of the prior, but has {len(Y)} runs")
 
         startup, transition, execution, shutdown = self._category_args
-        costs, charged, partitions, left_after, bad_run, bad_col = _cost(
+        cc, runs, charged, partitions, left_after, bad_run, bad_col, bad_prior = _cost(
             Y, self._column_args, startup, transition, execution, shutdown, self._budget_args, self._prior_args
         )
+
+        # The prior's charges and partitions are kept, so the design must start with it
+        if bad_prior >= 0:
+            raise ValueError(
+                f"Run {bad_prior} of the design differs from run {bad_prior} of the prior: the design must "
+                f"start with the prior given to create_parameters"
+            )
 
         # A factor with costs only takes its levels
         if bad_run >= 0:
@@ -1063,6 +1076,10 @@ class BudgetCost:
                 f"only takes its levels; give it one of them, or add that value as a level with its costs"
             )
 
+        # One tuple per budget given; kept for the next call, so nobody may change them
+        cc.setflags(write=False)
+        runs.setflags(write=False)
+        costs = [(cc[i], budget, runs) for i, budget in enumerate(self._tuple_budgets)]
         self._last_Y, self._last_results = Y, (costs, charged, partitions, left_after)
         return self._last_results
 
@@ -1079,7 +1096,8 @@ class BudgetCost:
         Y : np.array(2d)
             The design, decoded and normalized, starting with the prior.
         params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
-            The simulation parameters. The prior is taken from them on the first call.
+            The simulation parameters. The prior is taken from them on the first call,
+            and again when they hold another prior.
 
         Returns
         -------
@@ -1087,9 +1105,14 @@ class BudgetCost:
             Per budget, resource by resource: the cost of every run, the budget
             and the indices of all runs.
         """
-        if not self._prior_set:
-            self._check_factors(params.factors)
-            self._set_prior(params.prior)
+        # The prior and the factors are read on the first call, and again for another prior
+        prior = params.prior
+        if prior is not self._prior_source:
+            source = self._prior_source
+            if source is None or source.shape != prior.shape or not np.array_equal(source, prior):
+                self._check_factors(params.factors)
+                self._set_prior(prior)
+            self._prior_source = prior
         return list(self._evaluate(Y)[0])
 
     def _check_factors(self, factors) -> None:

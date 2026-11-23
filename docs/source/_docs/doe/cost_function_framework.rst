@@ -187,6 +187,23 @@ state): the partition of every run, and what every run is charged per resource a
 >>> costmap.costs          # Per resource, category and run
 >>> costmap.start          # Where every run starts, per resource
 
+Time covariates
+^^^^^^^^^^^^^^^
+
+The native covariates
+:py:func:`cov_time_trend <pyoptex.doe.cost_optimal.cov.cov_time_trend>`,
+:py:func:`cov_double_time_trend <pyoptex.doe.cost_optimal.cov.cov_double_time_trend>` and
+:py:func:`cov_block <pyoptex.doe.cost_optimal.cov.cov_block>` read one tuple of the costs,
+the one at `cost_index`, as the cost of every run. With partitioned budgets, a tuple covers only the
+partitions of its budget, so point `cost_index` at a resource with a single budget, whose tuple covers
+every run. For a time trend over daily budgets, add a resource with the same time components and one
+budget of the total time; its tuple is the time of every run. The tuples come resource by resource,
+so as the last resource it is `cost_index=-1`:
+
+>>> clock = Resource('clock', budget=sum(daily_budgets), components=time_components)
+>>> budget_constraints = BudgetConstraints([time_resource, clock], factors)
+>>> cov = cov_time_trend(cost_index=-1)
+
 A prior
 -------
 
