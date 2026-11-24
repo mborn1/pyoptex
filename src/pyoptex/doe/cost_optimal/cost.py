@@ -942,14 +942,14 @@ class BudgetCost:
         self.budget_constraints = bc
         n_resources = bc.budgets.shape[0]
 
-        # pyoptex's decorator decodes the design before the walk sees it. Without categorical factors
-        # there is nothing to decode, and the decorator would have no layer to put its note on
-        if any(f.is_categorical for f in bc.factors):
-            self._fn = cost_fn(
-                self._decoded_cost, denormalize=False, decoded=True, contains_params=True, dataframe=False
-            )
-        else:
-            self._fn = self._decoded_cost
+        # pyoptex's decorator decodes the design before the walk sees it (only categorical factors need it)
+        self._fn = cost_fn(
+            self._decoded_cost,
+            denormalize=False,
+            decoded=any(f.is_categorical for f in bc.factors),
+            contains_params=True,
+            dataframe=False,
+        )
 
         # The columns: the factors and the implied mixture component, and whether a component uses them
         self._columns = [str(f.name) for f in bc.factors] + ([str(bc.mixture_rest.name)] if bc.mixture_rest else [])
