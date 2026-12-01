@@ -165,7 +165,8 @@ Each component takes the rows (or grid) with its own name from every sheet, and 
 >>> ])
 
 Reading is strict: a sheet must be a factor, the header must be the factor's levels, and a row or grid
-must be named after a component of the resource.
+must be named after a component of the resource. A level such as `'1'` of a categorical factor may be
+typed as a number.
 
 Building the cost function
 --------------------------
@@ -237,7 +238,9 @@ moves the prior's runs to a later day.
   startup again.
 
 A cost function that was never called treats the whole design as new runs in its costmap;
-`create_parameters` calls it on the prior, so from then on the costmap knows the prior.
+`create_parameters` calls it on the prior, so from then on the costmap knows the prior. A cost function
+holds one prior at a time, the last one it was called with, and its costmap uses that one: use one cost
+function per set of parameters with its own prior.
 
 Mixtures
 --------
@@ -263,7 +266,9 @@ A and B and C is the rest. Ingredient C is expensive, so its share drives the co
 >>> )
 
 A run with A = 0.25 and B = 0.5 has C = 1 - 0.25 - 0.5 = 0.25, and costs 10 * 0.25 + 80 * 0.25 = 22.5.
-The design itself still has the columns A and B only; C is computed per run by the cost function, and
-must be one of its levels. When C has costs, the constraints check this when they are built: every
-remainder that one level of each mixture factor can leave must be a level of `mixture_rest`, with any
-costs if a constraint rules those runs out.
+The design itself still has the columns A and B only, and C is computed per run by the cost function.
+The levels of A and B can leave C values that are not its levels. When all its costs are functions or
+numbers, as here, those values are added to its levels and the functions are evaluated there as well.
+A table (an array, a Series, a DataFrame or a workbook) has no cost for them: building the constraints
+then gives a warning that names the values, and a run with such a value raises an error. Add them as
+levels, unless a constraint rules those runs out.
