@@ -302,13 +302,16 @@ class BudgetConstraints:
 
     def _missing_remainders(self, rest_levels: list) -> list[float]:
         """The remainders (one minus one level per mixture factor) that are not levels of `mixture_rest`."""
-        # The sums are built factor by factor and rounded, so the set stays as small as the number of distinct sums
-        sums = {0.0}
+        # The sums are built factor by factor, those within 1e-9 merged, so the set stays as small as the number of
+        # distinct sums
+        sums = np.zeros(1)
         for f in self.factors:
             if f.is_mixture:
-                sums = {round(s + v, 9) for s in sums for v in np.asarray(f.coords_)[:, 0] if s + v <= 1 + 1e-9}
+                sums = np.unique(np.add.outer(sums, np.asarray(f.coords_)[:, 0]))
+                sums = sums[sums <= 1 + 1e-9]
+                sums = sums[np.append(True, np.diff(sums) > 1e-9)]
         levels = np.asarray(rest_levels, dtype=np.float64)
-        return sorted({float(round(1 - s, 9)) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9)})
+        return sorted(float(1 - s) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9))
 
     @staticmethod
     def _budgets(resources: Sequence[Resource], problems: list[str]) -> np.ndarray:

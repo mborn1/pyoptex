@@ -465,6 +465,15 @@ def test_cost_equals_definition():
     with pytest.raises(ValueError, match="Run 0 has the value 0.25 for 'M3'"):
         budget_cost(arrays)(Y, params)
 
+    # Sixths add up with rounding errors, but leave no other values than sixths
+    sixths = [i / 6 for i in range(7)]
+    three = [Factor(name, type="mixture", levels=sixths) for name in ("M1", "M2", "M4")]
+    components = [CostComponent("f", "execution", 0, "sequential", {"M3": lambda c: c})]
+    bc = BudgetConstraints(
+        [Resource("r", 100, components)], three, mixture_rest=Factor("M3", type="mixture", levels=sixths)
+    )
+    assert bc.mixture_rest.levels == sixths
+
     # A design in Fortran order (as DataFrame.to_numpy() gives without categorical factors) is costed by
     # the same compiled walk
     fn = budget_cost(constraints)
