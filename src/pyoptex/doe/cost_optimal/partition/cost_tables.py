@@ -16,7 +16,8 @@ from ..utils import Factor
 
 def level_values(factor: Factor) -> list:
     """
-    The levels of a factor in real units, in the order the cost tables follow.
+    The levels of a factor in real units, in the order the cost tables follow,
+    as plain numbers and strings.
 
     Parameters
     ----------
@@ -31,7 +32,7 @@ def level_values(factor: Factor) -> list:
         are given).
     """
     if factor.is_categorical or factor.levels is not None:
-        return list(factor.levels)
+        return [v.item() if isinstance(v, np.generic) else v for v in factor.levels]
     return [float(v) for v in factor.denormalize(np.asarray(factor.coords_)[:, 0])]
 
 

@@ -1,4 +1,5 @@
 import itertools
+import json
 import re
 import warnings
 from multiprocessing.reduction import ForkingPickler
@@ -601,6 +602,17 @@ def test_cost_forms(tmp_path):
             for (c, m, _), (c0, m0, _) in zip(fn(Y, params), expected, strict=True):
                 np.testing.assert_array_equal(c, c0)
                 assert m == m0
+
+    # The description is plain JSON, also for levels given as an array of integers
+    mixture = [Factor("M1", type="mixture", levels=np.array([0, 1]))]
+    rest = Factor("M2", type="mixture", levels=np.array([0, 1]))
+    resource = Resource("money", 100, [CostComponent("use", "execution", 0, "sequential", {"M1": 2, "M2": [0, 8]})])
+    bc = BudgetConstraints([resource], mixture, mixture_rest=rest)
+    read_back = BudgetConstraints.from_dict(json.loads(json.dumps(bc.to_dict())), mixture)
+    mixture_params = create_parameters(mixture, None)
+    for constraints in (bc, read_back):
+        ((cost, _, _),) = budget_cost(constraints)(np.array([[0.0], [1.0]]), mixture_params)
+        assert cost.tolist() == [2 + 8, 2 + 0]
 
     # A time covariate reads one tuple: a resource with the same components and one budget of the total time
     # gives the cost of every run, the sum of the daily tuples
