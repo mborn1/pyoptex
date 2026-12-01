@@ -1118,7 +1118,13 @@ class BudgetCost:
         if prior is not self._prior_source:
             source = self._prior_source
             if source is None or source.shape != prior.shape or not np.array_equal(source, prior):
-                self._set_prior(prior)
+                # A prior that cannot be walked changes nothing
+                state = self._nprior, self._prior_args, self._last_Y, self._last_results
+                try:
+                    self._set_prior(prior)
+                except BaseException:
+                    self._nprior, self._prior_args, self._last_Y, self._last_results = state
+                    raise
             self._prior_source = prior
         return list(self._evaluate(Y)[0])
 

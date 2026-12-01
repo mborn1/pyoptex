@@ -374,6 +374,27 @@ def test_cost_equals_definition():
     with pytest.raises(ValueError, match="Run 1 of the design differs from run 1 of the prior"):
         fn(encoded(factors, np.array([[0], [1], [1]]), params), reaching)
 
+    # A prior that fails leaves the cost function and its costmap as they were: the good prior closes day 0, so the
+    # new run starts day 1, though it would fit in day 0 (12 + 12 + 10)
+    factor = [Factor("A", type="continuous", min=0, max=2)]
+    components = [CostComponent("run", "execution", 10, "sequential", {"A": [0, 1, 2]})]
+    failing = budget_cost(BudgetConstraints([Resource("r", [40, 40], components)], factor))
+    problem_fn = default_fn(1, factor, failing, Dopt(), model2Y2X(partial_rsm_names({"A": "lin"}), factor))
+    good = create_parameters(factor, problem_fn, prior=pd.DataFrame({"A": [2.0, 2.0]}))
+    design = np.vstack([good.prior, [[-1.0]]])
+    before, costmap = failing(design, good), failing.costmap(design)
+    assert costmap.partition_ids.tolist() == [0, 0, 1]
+    with pytest.raises(ValueError, match=r"Run 1 \(of the prior\) has the value 0.5"):
+        create_parameters(factor, problem_fn, prior=pd.DataFrame({"A": [0.0, 0.5]}))
+    for longer in (design, np.vstack([design, [[0.0]]])):
+        # The costmap first: it has no parameters to notice the failed prior by
+        after = failing.costmap(longer)
+        np.testing.assert_array_equal(after.costs[:, :, :3], costmap.costs)
+        assert after.partition_ids[:3].tolist() == [0, 0, 1]
+        for (c, m, _), (c0, m0, _) in zip(failing(longer, good), before, strict=True):
+            np.testing.assert_array_equal(c[:3], c0)
+            assert m == m0
+
     # The returned arrays are kept for the next call, so they cannot be changed
     with pytest.raises(ValueError, match="read-only"):
         fn(Y, with_prior)[0][0][0] = 0
