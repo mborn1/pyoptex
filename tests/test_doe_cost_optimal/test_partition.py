@@ -591,13 +591,13 @@ def test_cost_forms(tmp_path):
         },
         {"use": {"A": lambda v: use_a[a.index(v)], "C": lambda v: use_c[c.index(v)]}},
     )
-    # In the workbook, the levels of C are typed as numbers
+    # In the workbook, the levels of C are typed as numbers, and those of B are stored as text
     write_workbook(
         tmp_path / "time.xlsx",
         {
             "A": (a, {"heat": [4, 4, 4], "clean": clean_a}, {"change": grid}),
             "T": (t, {"heat": heat_t, "run": run_t}, {"change": change_t}),
-            "B": (b, {"run": run_b}, {}),
+            "B": (["1", "2", "3.0"], {"run": run_b}, {}),
             "C": ([1, 2, 3.5], {}, {"change": grid}),
         },
     )
@@ -619,6 +619,29 @@ def test_cost_forms(tmp_path):
             for (cost, m, _), (cost0, m0, _) in zip(fn(Y, params), expected, strict=True):
                 np.testing.assert_array_equal(cost, cost0)
                 assert m == m0
+
+    # Labels stored as text stay as they are: years and long codes in a grid and in a row, decimals that are the same
+    # number, and a level that reads as an empty cell
+    codes, decimals = ["2020", "10000000001", "10000000002"], ["1.1", "1.10", "None"]
+    text_factors = [Factor(n, type="categorical", levels=v) for n, v in (("Y", codes), ("V", decimals))]
+
+    def text_constraints(workbook=None, costs=None):
+        costs = costs or {"use": None, "change": None}
+        components = [
+            CostComponent("use", "execution", aggregation="sequential", costs=costs["use"]),
+            CostComponent("change", "transition", aggregation="sequential", costs=costs["change"]),
+        ]
+        return BudgetConstraints([Resource("r", 100, components, workbook=workbook)], text_factors)
+
+    path = tmp_path / "text.xlsx"
+    write_workbook(path, {n: (v, {"use": use_c}, {"change": grid}) for n, v in (("Y", codes), ("V", decimals))})
+    inline = text_constraints(costs={"use": {"Y": use_c, "V": use_c}, "change": {"Y": grid, "V": grid}})
+    assert text_constraints(path).to_dict() == inline.to_dict()
+
+    # A number that stands for several levels is reported
+    write_workbook(path, {"V": ([1.1, "None"], {"use": [4, 7]}, {})})
+    with pytest.raises(ValueError, match=re.escape("the labels use 1.1 for several levels: ['1.1', '1.10']")):
+        text_constraints(path)
 
     # The description is plain JSON, also for levels given as an array of integers
     mixture = [Factor("M1", type="mixture", levels=np.array([0, 1]))]

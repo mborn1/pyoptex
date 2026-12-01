@@ -165,8 +165,10 @@ Each component takes the rows (or grid) with its own name from every sheet, and 
 >>> ])
 
 Reading is strict: a sheet must be a factor, the header must be the factor's levels, and a row or grid
-must be named after a component of the resource. A level such as `'1'` of a categorical factor may be
-typed as a number.
+must be named after a component of the resource. Cells are read as they are stored: costs are stored as
+numbers, and a label stored as text stays text. A level such as `'1'` of a categorical factor may be typed
+as a number, unless that number stands for several levels (1.1 for `'1.1'` and `'1.10'`), which is
+reported: store such labels as text.
 
 Building the cost function
 --------------------------

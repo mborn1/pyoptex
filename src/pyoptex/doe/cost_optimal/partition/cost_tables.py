@@ -38,17 +38,17 @@ def level_values(factor: Factor) -> list:
 
 def _same_label(label: Any, value: Any) -> bool:
     """
-    Whether a label in a table denotes a level: numbers within rounding, anything else by equality.
-    A number also denotes a string level that reads as that number, since Excel stores a typed 1 as a number.
+    Whether a label in a table denotes a level (or two labels the same one): numbers within rounding, anything
+    else by equality. A number and a text are the same when the text reads as that number, since Excel stores a
+    typed 1 as a number; two texts only when they are equal.
     """
-    if isinstance(label, Real) and not isinstance(label, bool):
-        if isinstance(value, str):
-            try:
-                value = float(value)
-            except ValueError:
-                return False
-        if isinstance(value, Real):
-            return bool(np.isclose(float(label), float(value), rtol=1e-9, atol=1e-9))
+    if isinstance(label, str) != isinstance(value, str):
+        try:
+            label, value = (float(v) if isinstance(v, str) else v for v in (label, value))
+        except ValueError:
+            return False
+    if all(isinstance(v, Real) and not isinstance(v, bool) for v in (label, value)):
+        return bool(np.isclose(float(label), float(value), rtol=1e-9, atol=1e-9))
     return bool(label == value)
 
 
@@ -70,6 +70,10 @@ def _label_order(labels: Sequence, values: Sequence, what: str) -> tuple[list[in
         problems.append(f"the {what} repeat the levels {repeated}")
     if len(unknown) > 0:
         problems.append(f"the {what} {unknown} are not levels of the factor (levels {list(values)})")
+    for label in labels:
+        several = [v for v in values if _same_label(label, v)]
+        if len(several) > 1:
+            problems.append(f"the {what} use {label!r} for several levels: {several}")
     return (order if len(problems) == 0 else None), problems
 
 
@@ -199,7 +203,9 @@ def read_workbook(path: str | os.PathLike) -> tuple[dict[str, dict[str, pd.Serie
 
     tables: dict[str, dict[str, pd.Series | pd.DataFrame]] = {}
     problems = []
-    for sheet, df in pd.read_excel(path, sheet_name=None, header=None, index_col=None).items():
+    # The cells as stored: text stays text ('1.10', 'None'), and only empty cells are empty
+    read = pd.read_excel(path, sheet_name=None, header=None, index_col=None, dtype=object, na_filter=False)
+    for sheet, df in read.items():
         cells = df.to_numpy(dtype=object)
         where = f"sheet {sheet!r} of {path}"
 
