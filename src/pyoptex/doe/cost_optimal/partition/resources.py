@@ -4,6 +4,7 @@ their budgets and their cost components.
 """
 
 import os
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -97,7 +98,8 @@ class BudgetConstraints:
     factors : list(:py:class:`Factor <pyoptex.doe.cost_optimal.utils.Factor>`)
         The factors of the design.
     mixture_rest : None or :py:class:`Factor <pyoptex.doe.cost_optimal.utils.Factor>`
-        The mixture component that is left out of the design.
+        The mixture component that is left out of the design, with the levels that
+        were added to it.
     resource_names : list(str)
         The names of the resources.
     resource_units : list(str)
@@ -124,7 +126,9 @@ class BudgetConstraints:
         mixture_rest : None or :py:class:`Factor <pyoptex.doe.cost_optimal.utils.Factor>`
             For mixtures: the mixture component that is left out of the design
             (one minus the others), described as a mixture factor with its levels,
-            so that costs can name it.
+            so that costs can name it. If its costs are functions or numbers, the other
+            values the levels of the mixture factors can leave it are added to its
+            levels. A table of costs has no cost for them, which gives a warning.
         """
         problems: list[str] = []
         self.factors = list(factors)
@@ -153,8 +157,8 @@ class BudgetConstraints:
         self.budgets = self._budgets(resources, problems)
         self.n_partitions = self.budgets.shape[1]
 
-        # Components: per component its settings and per column its table
-        components, tables = [], []
+        # Components: per component its settings, and its costs per factor as given
+        components, given = [], []
         for r, resource in enumerate(resources):
             where_r = f"resource {resource.name!r}"
             comp_names = [str(c.name) for c in resource.components]
@@ -200,22 +204,36 @@ class BudgetConstraints:
                         f"{where}: has factor costs, so it needs an aggregation ('parallel' or 'sequential')"
                     )
 
-                # Convert every entry into its table
-                comp_tables = {}
-                for fname, entry in entries.items():
-                    if fname not in names:
-                        # A sheet that is not a factor is reported above
-                        if fname not in sheets:
-                            problems.append(f"{where}: unknown factor {fname!r} (factors are {names})")
-                        continue
-                    j = names.index(fname)
-                    table, entry_problems = cost_table(entry, values[j], comp.category == "transition")
-                    problems.extend(f"{where}, factor {fname!r}: {p}" for p in entry_problems)
-                    if table is not None:
-                        comp_tables[j] = table
-
+                # A sheet that is not a factor is reported above
+                for fname in entries:
+                    if fname not in names and fname not in sheets:
+                        problems.append(f"{where}: unknown factor {fname!r} (factors are {names})")
                 components.append((r, comp))
-                tables.append(comp_tables)
+                given.append((where, {names.index(f): e for f, e in entries.items() if f in names}))
+
+        # The implied mixture component can take values that are not its levels. Costs that are functions (or the
+        # same for every level) extend to them: they are added as levels. A table cannot (a warning below)
+        rest = len(self.factors)
+        missing = []
+        rest_entries = [entries[rest] for _, entries in given if rest in entries]
+        extended = all(is_finite_number(e) or callable(e) for e in rest_entries)
+        if mixture_rest is not None and mixture_rest.is_mixture and len(rest_entries) > 0:
+            missing = self._missing_remainders(values[rest])
+            if len(missing) > 0 and extended:
+                values[rest] = values[rest] + missing
+                self.mixture_rest = mixture_rest = mixture_rest._replace(levels=values[rest])
+                columns[rest] = mixture_rest
+
+        # Convert every entry into its table
+        tables = []
+        for (_, comp), (where, entries) in zip(components, given, strict=True):
+            comp_tables = {}
+            for j, entry in entries.items():
+                table, entry_problems = cost_table(entry, values[j], comp.category == "transition")
+                problems.extend(f"{where}, factor {names[j]!r}: {p}" for p in entry_problems)
+                if table is not None:
+                    comp_tables[j] = table
+            tables.append(comp_tables)
 
         # Base cost plus the smallest possible factor part must not be negative
         self.component_min_costs = np.zeros(len(components))
@@ -231,30 +249,19 @@ class BudgetConstraints:
                     f"possible factor part is {self.component_min_costs[i]:g}, and must not be negative"
                 )
 
-        # With costs, the implied mixture component only takes its levels: so must every remainder that one level
-        # per mixture factor can leave (the sums built factor by factor, rounded, so the set stays small)
-        rest = len(columns) - 1
-        if (
-            mixture_rest is not None
-            and mixture_rest.is_mixture
-            and any(rest in t and np.any(t[rest] != 0) for t in tables)
-        ):
-            sums = {0.0}
-            for f in self.factors:
-                if f.is_mixture:
-                    sums = {round(s + v, 9) for s in sums for v in np.asarray(f.coords_)[:, 0] if s + v <= 1 + 1e-9}
-            levels = np.asarray(values[rest], dtype=np.float64)
-            missing = sorted({round(1 - s, 9) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9)})
-            if len(missing) > 0:
-                problems.append(
-                    f"mixture_rest {mixture_rest.name!r}: the mixture factors leave it the values "
-                    f"{', '.join(f'{v:g}' for v in missing)}, which are not its levels; add them as levels "
-                    f"(with any costs, if a constraint rules those runs out)"
-                )
-
         if len(problems) > 0:
             raise ValueError(
                 f"The budget constraints have {len(problems)} problem(s):\n" + "\n".join(f"- {p}" for p in problems)
+            )
+
+        if len(missing) > 0 and not extended and any(rest in t and np.any(t[rest] != 0) for t in tables):
+            mixture_names = ", ".join(repr(str(f.name)) for f in self.factors if f.is_mixture)
+            warnings.warn(
+                f"The levels of the mixture factors {mixture_names} leave mixture_rest {names[rest]!r} the values "
+                f"{', '.join(f'{v:g}' for v in missing)}, which are not its levels and have no cost in its tables: a "
+                f"run with such a value stops the optimization with an error, so add them as levels unless a "
+                f"constraint rules those runs out",
+                stacklevel=2,
             )
 
         # The arrays of the cost function, all components one after the other
@@ -292,6 +299,16 @@ class BudgetConstraints:
                     self.transition_costs[i, j, :k, :k] = comp_tables[j]
                 else:
                     self.level_costs[i, j, :k] = comp_tables[j]
+
+    def _missing_remainders(self, rest_levels: list) -> list[float]:
+        """The remainders (one minus one level per mixture factor) that are not levels of `mixture_rest`."""
+        # The sums are built factor by factor and rounded, so the set stays as small as the number of distinct sums
+        sums = {0.0}
+        for f in self.factors:
+            if f.is_mixture:
+                sums = {round(s + v, 9) for s in sums for v in np.asarray(f.coords_)[:, 0] if s + v <= 1 + 1e-9}
+        levels = np.asarray(rest_levels, dtype=np.float64)
+        return sorted({float(round(1 - s, 9)) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9)})
 
     @staticmethod
     def _budgets(resources: Sequence[Resource], problems: list[str]) -> np.ndarray:
