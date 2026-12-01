@@ -514,13 +514,15 @@ def test_cost_forms(tmp_path):
         Factor("A", type="categorical", levels=["x", "y", "z"]),
         Factor("T", type="continuous", min=20, max=60, levels=[20, 40, 60]),
         Factor("B", type="continuous", min=1, max=3),
+        Factor("C", type="categorical", levels=["1", "2", "3.5"]),
     ]
-    a, t, b = ["x", "y", "z"], [20, 40, 60], [1.0, 2.0, 3.0]
+    a, t, b, c = ["x", "y", "z"], [20, 40, 60], [1.0, 2.0, 3.0], ["1", "2", "3.5"]
     grid = np.array([[1, 3, 5], [2, 1, 4], [6, 2, 1]], dtype=float)
     heat_t = np.array([v / 2 for v in t])
     change_t = np.array([[abs(v - w) / 4 for w in t] for v in t])
     run_b, run_t = np.array([2 * v for v in b]), np.array([v / 20 for v in t])
     clean_a, use_a = np.array([1, 2, 3], dtype=float), np.array([5, 0, 2], dtype=float)
+    use_c = np.array([4, 1, 7], dtype=float)
 
     def build(time_costs, money_costs, workbooks=(None, None)):
         return BudgetConstraints(
@@ -552,39 +554,45 @@ def test_cost_forms(tmp_path):
     arrays = build(
         {
             "heat": {"T": heat_t, "A": 4},
-            "change": {"T": change_t, "A": grid},
+            "change": {"T": change_t, "A": grid, "C": grid},
             "run": {"B": run_b, "T": run_t},
             "clean": {"A": clean_a},
         },
-        {"use": {"A": use_a}},
+        {"use": {"A": use_a, "C": use_c}},
     )
     labelled = build(
         {
             "heat": {"T": shuffled(heat_t, t), "A": shuffled(np.full(3, 4.0), a)},
-            "change": {"T": shuffled(change_t, t), "A": shuffled(grid, a)},
+            "change": {"T": shuffled(change_t, t), "A": shuffled(grid, a), "C": shuffled(grid, c)},
             "run": {"B": shuffled(run_b, b), "T": shuffled(run_t, t)},
             "clean": {"A": shuffled(clean_a, a)},
         },
-        {"use": {"A": shuffled(use_a, a)}},
+        {"use": {"A": shuffled(use_a, a), "C": shuffled(use_c, c)}},
     )
     functions = build(
         {
             "heat": {"T": lambda v: v / 2, "A": lambda v: 4},
-            "change": {"T": lambda v, w: abs(v - w) / 4, "A": lambda v, w: grid[a.index(v), a.index(w)]},
+            "change": {
+                "T": lambda v, w: abs(v - w) / 4,
+                "A": lambda v, w: grid[a.index(v), a.index(w)],
+                "C": lambda v, w: grid[c.index(v), c.index(w)],
+            },
             "run": {"B": lambda v: 2 * v, "T": lambda v: v / 20},
             "clean": {"A": lambda v: clean_a[a.index(v)]},
         },
-        {"use": {"A": lambda v: use_a[a.index(v)]}},
+        {"use": {"A": lambda v: use_a[a.index(v)], "C": lambda v: use_c[c.index(v)]}},
     )
+    # In the workbook, the levels of C are typed as numbers
     write_workbook(
         tmp_path / "time.xlsx",
         {
             "A": (a, {"heat": [4, 4, 4], "clean": clean_a}, {"change": grid}),
             "T": (t, {"heat": heat_t, "run": run_t}, {"change": change_t}),
             "B": (b, {"run": run_b}, {}),
+            "C": ([1, 2, 3.5], {}, {"change": grid}),
         },
     )
-    write_workbook(tmp_path / "money.xlsx", {"A": (a, {"use": use_a}, {})})
+    write_workbook(tmp_path / "money.xlsx", {"A": (a, {"use": use_a}, {}), "C": ([1, 2, 3.5], {"use": use_c}, {})})
     empty = {"heat": None, "change": None, "run": None, "clean": None}
     workbook = build(empty, {"use": None}, (tmp_path / "time.xlsx", tmp_path / "money.xlsx"))
 
@@ -596,11 +604,11 @@ def test_cost_forms(tmp_path):
     rng = np.random.default_rng(42)
     fns = [budget_cost(bc) for bc in forms]
     for n in (1, 5, 12, 30):
-        Y = encoded(factors, rng.integers(0, 3, (n, 3)), params)
+        Y = encoded(factors, rng.integers(0, 3, (n, 4)), params)
         expected = fns[0](Y, params)
         for fn in fns[1:]:
-            for (c, m, _), (c0, m0, _) in zip(fn(Y, params), expected, strict=True):
-                np.testing.assert_array_equal(c, c0)
+            for (cost, m, _), (cost0, m0, _) in zip(fn(Y, params), expected, strict=True):
+                np.testing.assert_array_equal(cost, cost0)
                 assert m == m0
 
     # The description is plain JSON, also for levels given as an array of integers
@@ -625,8 +633,8 @@ def test_cost_forms(tmp_path):
     resources = [Resource("time", [60, 60, 60], components), Resource("clock", 180, components)]
     fn = budget_cost(BudgetConstraints(resources, factors))
     for n in (1, 5, 12, 30):
-        costs = fn(encoded(factors, rng.integers(0, 3, (n, 3)), params), params)
-        np.testing.assert_allclose(costs[-1][0], np.sum([c for c, _, _ in costs[:-1]], axis=0))
+        costs = fn(encoded(factors, rng.integers(0, 3, (n, 4)), params), params)
+        np.testing.assert_allclose(costs[-1][0], np.sum([cost for cost, _, _ in costs[:-1]], axis=0))
 
 
 #######################################################################

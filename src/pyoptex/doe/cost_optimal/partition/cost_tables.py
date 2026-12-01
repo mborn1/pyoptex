@@ -37,9 +37,18 @@ def level_values(factor: Factor) -> list:
 
 
 def _same_label(label: Any, value: Any) -> bool:
-    """Whether a label in a table denotes a level: numbers within rounding, anything else by equality."""
-    if isinstance(label, Real) and isinstance(value, Real) and not isinstance(label, bool):
-        return bool(np.isclose(float(label), float(value), rtol=1e-9, atol=1e-9))
+    """
+    Whether a label in a table denotes a level: numbers within rounding, anything else by equality.
+    A number also denotes a string level that reads as that number, since Excel stores a typed 1 as a number.
+    """
+    if isinstance(label, Real) and not isinstance(label, bool):
+        if isinstance(value, str):
+            try:
+                value = float(value)
+            except ValueError:
+                return False
+        if isinstance(value, Real):
+            return bool(np.isclose(float(label), float(value), rtol=1e-9, atol=1e-9))
     return bool(label == value)
 
 
