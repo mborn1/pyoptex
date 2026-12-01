@@ -1173,10 +1173,11 @@ class BudgetCost:
         Y : np.array(2d)
             The design, encoded and normalized as pyoptex holds it,
             starting with the prior. Before the first call of the cost
-            function, the whole design counts as new runs. A cost function
-            holds one prior at a time, the last one it was called with, and
-            the costmap uses that one: use one cost function per set of
-            parameters with its own prior.
+            function, the whole design counts as new runs. The costs always
+            follow the prior in the parameters. The costmap gets no parameters
+            and uses the prior of the last call: after using other parameters,
+            call the cost function with the design and its own parameters
+            first.
 
         Returns
         -------

@@ -240,9 +240,9 @@ moves the prior's runs to a later day.
   startup again.
 
 A cost function that was never called treats the whole design as new runs in its costmap;
-`create_parameters` calls it on the prior, so from then on the costmap knows the prior. A cost function
-holds one prior at a time, the last one it was called with, and its costmap uses that one: use one cost
-function per set of parameters with its own prior.
+`create_parameters` calls it on the prior, so from then on the costmap knows the prior. The costs
+always follow the prior in the parameters. The costmap gets no parameters and uses the prior of the last
+call: after using other parameters, call the cost function with the design and its own parameters first.
 
 Mixtures
 --------
