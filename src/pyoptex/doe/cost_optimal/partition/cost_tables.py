@@ -152,7 +152,7 @@ def cost_table(entry: Any, values: Sequence, transition: bool) -> tuple[np.ndarr
             args = [values[i] for i in idx]
             try:
                 table[idx] = f(*args)
-            except Exception as e:  # noqa: BLE001 (reported with the level it failed on)
+            except Exception as e:  # Reported with the level it failed on
                 problems.append(f"the function raises {type(e).__name__}: {e} at {_at(args)}")
         if len(problems) > 0:
             return None, problems

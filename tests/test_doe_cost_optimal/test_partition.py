@@ -129,9 +129,7 @@ def reference(problem, levels, nprior):
     for r in range(n_res):
         for p in range(n_partitions):
             if budgets[r][p] is not None:
-                group = [p] + list(
-                    itertools.takewhile(lambda q, r=r: budgets[r][q] is None, range(p + 1, n_partitions))
-                )
+                group = [p, *itertools.takewhile(lambda q, r=r: budgets[r][q] is None, range(p + 1, n_partitions))]
                 cost = np.where(np.isin(partition, group), charged[r].sum(axis=0), 0)
                 tuples.append((cost, budgets[r][p]))
                 if cost.sum() > budgets[r][p]:
@@ -420,7 +418,7 @@ def test_cost_equals_definition():
         [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"A": 1})])], factors
     )
     params = create_parameters(factors, None)
-    with pytest.raises(ValueError, match="Run 1 has the value 2.5 for 'A', which is not one of its levels"):
+    with pytest.raises(ValueError, match=re.escape("Run 1 has the value 2.5 for 'A', which is not one of its levels")):
         budget_cost(constraints)(np.array([[0.0], [-0.5]]), params)
     prior = np.array([[-0.5]])
     with pytest.raises(ValueError, match=r"Run 0 \(of the prior\) has the value 2.5"):
@@ -435,7 +433,7 @@ def test_cost_equals_definition():
         [Resource("r", 10, [CostComponent("c", "execution", 0, "sequential", {"M3": 1})])], factors, mixture_rest=rest
     )
     params = create_parameters(factors, None)
-    with pytest.raises(ValueError, match="the value 0.2 for 'M3'"):
+    with pytest.raises(ValueError, match=re.escape("the value 0.2 for 'M3'")):
         budget_cost(constraints)(np.array([[0.3, 0.5]]), params)
 
     # The mixture factors can leave the implied component values that are not its levels: a function is evaluated
@@ -462,7 +460,7 @@ def test_cost_equals_definition():
     )
     with pytest.warns(UserWarning, match=re.escape(message)):
         arrays = BudgetConstraints([Resource("r", 100, components)], factors, mixture_rest=rest)
-    with pytest.raises(ValueError, match="Run 0 has the value 0.25 for 'M3'"):
+    with pytest.raises(ValueError, match=re.escape("Run 0 has the value 0.25 for 'M3'")):
         budget_cost(arrays)(Y, params)
 
     # Sixths add up with rounding errors, but leave no other values than sixths
@@ -844,7 +842,7 @@ def test_problems_reported_together(tmp_path):
     constraints = BudgetConstraints(resources, built(), mixture_rest=rest)
     for factors, problem in (
         ([*built()[:1], built(20)[1], *built()[2:]], "factor 1 ('B') has max 20 in the parameters and 10 in"),
-        (built()[1::-1] + built()[2:], "factor 0 ('A') has name 'B' in the parameters and 'A' in"),
+        ([*built()[1::-1], *built()[2:]], "factor 0 ('A') has name 'B' in the parameters and 'A' in"),
         (built()[:3], "factor 3 ('M2') of the budget constraints is not in the parameters"),
         (built(), None),
         (built(type_b="cont"), None),
@@ -903,7 +901,7 @@ def test_codex_snapshot():
     time_resource = Resource(
         "time",
         unit="min",
-        budget=[300] + [480] * 5,
+        budget=[300, *[480] * 5],
         components=[
             CostComponent(
                 "heat_up",
