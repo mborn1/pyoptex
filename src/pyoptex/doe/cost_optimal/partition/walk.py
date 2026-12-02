@@ -270,21 +270,26 @@ def _category_arrays(bc: BudgetConstraints, category: int) -> tuple:
     """
     The arrays of the components of one category, per resource, padded to the largest
     number of components of that category in a resource: (base_cost, cost_matrix,
-    cost_agg_mode, non_zero_costs). Padding components cost nothing.
+    cost_agg_mode, non_zero_costs). Padding components cost nothing. The cost matrix is
+    as many levels wide as the largest table of the category.
     """
     n_resources = bc.budgets.shape[0]
     is_category = bc.component_categories == category
     per_resource = [np.flatnonzero(is_category & (bc.component_resources == r)) for r in range(n_resources)]
     n_components = max(len(c) for c in per_resource)
-    tables = bc.transition_costs if category == CATEGORIES.index("transition") else bc.level_costs
+    n_columns = bc.non_zero_costs.shape[1]
+    width = max((len(t) for i in np.flatnonzero(is_category) for t in bc.component_tables[i].values()), default=1)
+    levels = (width, width) if category == CATEGORIES.index("transition") else (width,)
 
     base_cost = np.zeros((n_resources, n_components))
-    cost_matrix = np.zeros((n_resources, n_components, *tables.shape[1:]))
+    cost_matrix = np.zeros((n_resources, n_components, n_columns, *levels))
     cost_agg_mode = np.zeros((n_resources, n_components), dtype=np.int64)
-    non_zero_costs = np.full((n_resources, n_components, tables.shape[1]), -1, dtype=np.int64)
+    non_zero_costs = np.full((n_resources, n_components, n_columns), -1, dtype=np.int64)
     for r, components in enumerate(per_resource):
         base_cost[r, : len(components)] = bc.base_costs[components]
-        cost_matrix[r, : len(components)] = tables[components]
+        for c, i in enumerate(components):
+            for j, table in bc.component_tables[i].items():
+                cost_matrix[(r, c, j, *(slice(n) for n in table.shape))] = table
         cost_agg_mode[r, : len(components)] = bc.component_aggregations[components]
         non_zero_costs[r, : len(components)] = bc.non_zero_costs[components]
     return base_cost, cost_matrix, cost_agg_mode, non_zero_costs

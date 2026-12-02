@@ -254,7 +254,10 @@ class BudgetConstraints:
                 f"The budget constraints have {len(problems)} problem(s):\n" + "\n".join(f"- {p}" for p in problems)
             )
 
-        if len(missing) > 0 and not extended and any(rest in t and np.any(t[rest] != 0) for t in tables):
+        # Per component its non-zero tables by column, columns ascending: the others cost nothing and are skipped
+        self.component_tables = [{j: t[j] for j in sorted(t) if np.any(t[j] != 0)} for t in tables]
+
+        if len(missing) > 0 and not extended and any(rest in t for t in self.component_tables):
             mixture_names = ", ".join(repr(str(f.name)) for f in self.factors if f.is_mixture)
             warnings.warn(
                 f"The levels of the mixture factors {mixture_names} leave mixture_rest {names[rest]!r} the values "
@@ -286,19 +289,10 @@ class BudgetConstraints:
             else:
                 self.cost_indices[j, : n_levels[j]] = np.arange(n_levels[j])
 
-        # Per component the factors with a non-zero cost, -1 terminated: the others cost nothing and are skipped
+        # The columns of those tables, -1 terminated
         self.non_zero_costs = np.full((len(components), len(columns)), -1, dtype=np.int64)
-        self.level_costs = np.zeros((len(components), len(columns), max_levels), dtype=np.float64)
-        self.transition_costs = np.zeros((len(components), len(columns), max_levels, max_levels), dtype=np.float64)
-        for i, comp_tables in enumerate(tables):
-            non_zero = [j for j in sorted(comp_tables) if np.any(comp_tables[j] != 0)]
-            self.non_zero_costs[i, : len(non_zero)] = non_zero
-            for j in non_zero:
-                k = n_levels[j]
-                if comp_tables[j].ndim == 2:
-                    self.transition_costs[i, j, :k, :k] = comp_tables[j]
-                else:
-                    self.level_costs[i, j, :k] = comp_tables[j]
+        for i, comp_tables in enumerate(self.component_tables):
+            self.non_zero_costs[i, : len(comp_tables)] = list(comp_tables)
 
     def _missing_remainders(self, rest_levels: list) -> list[float]:
         """The remainders (one minus one level per mixture factor) that are not levels of `mixture_rest`."""
@@ -366,16 +360,7 @@ class BudgetConstraints:
         for r, (name, unit) in enumerate(zip(self.resource_names, self.resource_units, strict=True)):
             components = []
             for i in np.flatnonzero(self.component_resources == r):
-                k = self.n_levels
-                costs = {
-                    names[j]: (
-                        self.transition_costs[i, j, : k[j], : k[j]]
-                        if self.component_categories[i] == CATEGORIES.index("transition")
-                        else self.level_costs[i, j, : k[j]]
-                    ).tolist()
-                    for j in self.non_zero_costs[i]
-                    if j >= 0
-                }
+                costs = {names[j]: table.tolist() for j, table in self.component_tables[i].items()}
                 components.append(
                     {
                         "name": self.component_names[i],
