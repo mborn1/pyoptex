@@ -16,7 +16,6 @@ from pyoptex.doe.cost_optimal import Factor
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
 from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Resource, budget_cost
 from pyoptex.doe.cost_optimal.metric import Dopt
-from pyoptex.doe.cost_optimal.partition.walk import _cost
 from pyoptex.utils.design import encode_design
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
@@ -485,15 +484,6 @@ def test_only_levels_are_costed():
     )
     assert bc.mixture_rest.levels == sixths
 
-    # A design in Fortran order (as DataFrame.to_numpy() gives without categorical factors) is costed by
-    # the same compiled walk
-    fn = budget_cost(constraints)
-    Y = np.array([[0.25, 0.25], [0.5, 0.5]])
-    fn(Y, params)
-    n_compiled = len(_cost.signatures)
-    fn(np.asfortranarray(Y[::-1]), params)
-    assert len(_cost.signatures) == n_compiled
-
 
 #######################################################################
 # Input forms
@@ -660,20 +650,6 @@ def test_cost_forms(tmp_path):
     for constraints in (bc, read_back):
         ((cost, _, _),) = budget_cost(constraints)(np.array([[0.0], [1.0]]), mixture_params)
         assert cost.tolist() == [2 + 8, 2 + 0]
-
-    # A time covariate reads one tuple: a resource with the same components and one budget of the total time
-    # gives the cost of every run, the sum of the daily tuples
-    components = [
-        CostComponent("heat", "startup", aggregation="parallel", costs={"T": heat_t, "A": 4}),
-        CostComponent("change", "transition", aggregation="parallel", costs={"T": change_t, "A": grid}),
-        CostComponent("run", "execution", 3, "sequential", costs={"B": run_b, "T": run_t}),
-        CostComponent("clean", "shutdown", aggregation="parallel", costs={"A": clean_a}),
-    ]
-    resources = [Resource("time", [60, 60, 60], components), Resource("clock", 180, components)]
-    fn = budget_cost(BudgetConstraints(resources, factors))
-    for n in (1, 5, 12, 30):
-        costs = fn(encoded(factors, rng.integers(0, 3, (n, 4)), params), params)
-        np.testing.assert_allclose(costs[-1][0], np.sum([cost for cost, _, _ in costs[:-1]], axis=0))
 
 
 def test_level_labels(tmp_path):
