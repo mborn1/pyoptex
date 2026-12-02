@@ -248,7 +248,8 @@ def encoded(factors, levels, params):
 
 
 def test_cost_equals_definition():
-    """The cost function, its tuples and its costmap equal the definition, over generated problems."""
+    """The cost function, its tuples and its costmap equal the definition, over generated problems, and every path of
+    the definition is taken."""
     rng = np.random.default_rng(42)
     seen = set()
     cases = [
@@ -312,6 +313,23 @@ def test_cost_equals_definition():
                     partition_start[:, i] = cost[:, :i][:, ids[:i] == ids[i]].sum(axis=1)
                 np.testing.assert_allclose(costmap.partition_start, partition_start, atol=1e-9)
 
+    # Every path of the definition was taken
+    assert seen == {
+        "carried-over budget",
+        "latest end after a failure",
+        "exactly on the budget",
+        "empty partition",
+        "over budget",
+        "prior in the first partition",
+        "prior spans partitions",
+        "prior reaches the last partition",
+        "new runs start after the prior",
+        "new runs continue the prior's last partition (it is the last)",
+    }
+
+
+def test_prior_partitions_are_closed():
+    """The prior's partitions are final: the new runs start in the partition after the prior's last one."""
     # The prior's partitions are final. Execution 10 and a shutdown of 30 for p and 5 for q: the prior [p] uses
     # all of day 0, and a new q run that would fit there (10 + 10 + 5) starts day 1 instead. Execution 1 and
     # a shutdown of 0 for p and 20 for q, three days of 10: the prior [p, q] ends day 0 on p and day 1 has no
@@ -341,9 +359,15 @@ def test_cost_equals_definition():
         costmap = fn.costmap(encoded(factors, levels, params))
         assert costmap.partition_ids.tolist() == expected_partitions
         assert costmap.cost[0].tolist() == expected_cost
-        _, partition, _, s = reference(problem, levels, len(prior_levels))
+        _, partition, _, _ = reference(problem, levels, len(prior_levels))
         assert partition.tolist() == expected_partitions
-        seen |= s
+
+
+def test_prior_between_calls():
+    """The prior comes from the parameters of every call; a design must start with it; a prior that fails changes
+    nothing; the returned costs cannot be changed."""
+    factors = [Factor("A", type="categorical", levels=["p", "q"])]
+    params = create_parameters(factors, None)
 
     # One cost function used with parameters without, with and again without a prior costs as fresh ones do
     # (with the prior [p] the run q starts day 1, without it both runs fit in day 0)
@@ -398,20 +422,9 @@ def test_cost_equals_definition():
     with pytest.raises(ValueError, match="read-only"):
         fn(Y, with_prior)[0][0][0] = 0
 
-    # Every path of the definition was taken
-    assert seen == {
-        "carried-over budget",
-        "latest end after a failure",
-        "exactly on the budget",
-        "empty partition",
-        "over budget",
-        "prior in the first partition",
-        "prior spans partitions",
-        "prior reaches the last partition",
-        "new runs start after the prior",
-        "new runs continue the prior's last partition (it is the last)",
-    }
 
+def test_only_levels_are_costed():
+    """A factor with costs, and the implied mixture component, only take their levels."""
     # A factor with costs only takes its levels, in a new run or in the prior
     factors = [Factor("A", type="continuous", min=0, max=10, levels=[0, 5, 10])]
     constraints = BudgetConstraints(
@@ -516,7 +529,8 @@ def shuffled(table, levels):
 
 
 def test_cost_forms(tmp_path):
-    """Numbers and arrays, labelled tables, functions and a workbook give the same costs, also after to_dict."""
+    """Numbers and arrays, labelled tables, functions and a workbook give the same costs, also after to_dict and
+    from_dict."""
     factors = [
         Factor("A", type="categorical", levels=["x", "y", "z"]),
         Factor("T", type="continuous", min=20, max=60, levels=[20, 40, 60]),
@@ -636,6 +650,37 @@ def test_cost_forms(tmp_path):
         np.testing.assert_array_equal(cost, cost0)
         assert m == m0
 
+    # The description is plain JSON, also for levels given as an array of integers
+    mixture = [Factor("M1", type="mixture", levels=np.array([0, 1]))]
+    rest = Factor("M2", type="mixture", levels=np.array([0, 1]))
+    resource = Resource("money", 100, [CostComponent("use", "execution", 0, "sequential", {"M1": 2, "M2": [0, 8]})])
+    bc = BudgetConstraints([resource], mixture, mixture_rest=rest)
+    read_back = BudgetConstraints.from_dict(json.loads(json.dumps(bc.to_dict())), mixture)
+    mixture_params = create_parameters(mixture, None)
+    for constraints in (bc, read_back):
+        ((cost, _, _),) = budget_cost(constraints)(np.array([[0.0], [1.0]]), mixture_params)
+        assert cost.tolist() == [2 + 8, 2 + 0]
+
+    # A time covariate reads one tuple: a resource with the same components and one budget of the total time
+    # gives the cost of every run, the sum of the daily tuples
+    components = [
+        CostComponent("heat", "startup", aggregation="parallel", costs={"T": heat_t, "A": 4}),
+        CostComponent("change", "transition", aggregation="parallel", costs={"T": change_t, "A": grid}),
+        CostComponent("run", "execution", 3, "sequential", costs={"B": run_b, "T": run_t}),
+        CostComponent("clean", "shutdown", aggregation="parallel", costs={"A": clean_a}),
+    ]
+    resources = [Resource("time", [60, 60, 60], components), Resource("clock", 180, components)]
+    fn = budget_cost(BudgetConstraints(resources, factors))
+    for n in (1, 5, 12, 30):
+        costs = fn(encoded(factors, rng.integers(0, 3, (n, 4)), params), params)
+        np.testing.assert_allclose(costs[-1][0], np.sum([cost for cost, _, _ in costs[:-1]], axis=0))
+
+
+def test_level_labels(tmp_path):
+    """Labels in tables and workbooks denote the levels: numbers within rounding, text as stored."""
+    use_c = np.array([4, 1, 7], dtype=float)
+    grid = np.array([[1, 3, 5], [2, 1, 4], [6, 2, 1]], dtype=float)
+
     # Labels denote the levels within rounding of the factor's own size: tiny levels are told apart, and what
     # rounding leaves of 0 still denotes 0
     computed = [-0.3 + 0.1 * i for i in range(7)]
@@ -672,31 +717,6 @@ def test_cost_forms(tmp_path):
     write_workbook(path, {"V": ([1.1, "None"], {"use": [4, 7]}, {})})
     with pytest.raises(ValueError, match=re.escape("the labels use 1.1 for several levels: ['1.1', '1.10']")):
         text_constraints(path)
-
-    # The description is plain JSON, also for levels given as an array of integers
-    mixture = [Factor("M1", type="mixture", levels=np.array([0, 1]))]
-    rest = Factor("M2", type="mixture", levels=np.array([0, 1]))
-    resource = Resource("money", 100, [CostComponent("use", "execution", 0, "sequential", {"M1": 2, "M2": [0, 8]})])
-    bc = BudgetConstraints([resource], mixture, mixture_rest=rest)
-    read_back = BudgetConstraints.from_dict(json.loads(json.dumps(bc.to_dict())), mixture)
-    mixture_params = create_parameters(mixture, None)
-    for constraints in (bc, read_back):
-        ((cost, _, _),) = budget_cost(constraints)(np.array([[0.0], [1.0]]), mixture_params)
-        assert cost.tolist() == [2 + 8, 2 + 0]
-
-    # A time covariate reads one tuple: a resource with the same components and one budget of the total time
-    # gives the cost of every run, the sum of the daily tuples
-    components = [
-        CostComponent("heat", "startup", aggregation="parallel", costs={"T": heat_t, "A": 4}),
-        CostComponent("change", "transition", aggregation="parallel", costs={"T": change_t, "A": grid}),
-        CostComponent("run", "execution", 3, "sequential", costs={"B": run_b, "T": run_t}),
-        CostComponent("clean", "shutdown", aggregation="parallel", costs={"A": clean_a}),
-    ]
-    resources = [Resource("time", [60, 60, 60], components), Resource("clock", 180, components)]
-    fn = budget_cost(BudgetConstraints(resources, factors))
-    for n in (1, 5, 12, 30):
-        costs = fn(encoded(factors, rng.integers(0, 3, (n, 4)), params), params)
-        np.testing.assert_allclose(costs[-1][0], np.sum([cost for cost, _, _ in costs[:-1]], axis=0))
 
 
 #######################################################################
@@ -827,6 +847,10 @@ def test_problems_reported_together(tmp_path):
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
     with pytest.raises(ValueError, match="partition 1 has no budget of its own in any resource"):
         BudgetConstraints(resources, factors)
+
+
+def test_factors_must_match():
+    """The factors given to create_parameters must be those of the budget constraints."""
 
     # The factors given to create_parameters must be those of the constraints, the implied mixture component aside
     def built(max_b=10, type_b="continuous"):
