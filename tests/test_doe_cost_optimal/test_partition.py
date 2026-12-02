@@ -802,6 +802,11 @@ def test_problems_reported_together(tmp_path):
         assert problem in message, f"{problem!r} not in\n{message}"
     assert message.startswith(f"The budget constraints have {len(expected)} problem(s)"), message
 
+    # A base cost that cancels the factor part exactly is not negative, though the sum is -1.1e-16
+    eight = [Factor(f"F{i}", type="categorical", levels=["x", "y"]) for i in range(8)]
+    component = CostComponent("c", "execution", -0.8, "sequential", {f"F{i}": 0.1 for i in range(8)})
+    assert BudgetConstraints([Resource("r", 1, [component])], eight).component_min_costs[0] < 0
+
     # Nothing decides where a partition starts if every resource carries its budget over
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
     with pytest.raises(ValueError, match="partition 1 has no budget of its own in any resource"):

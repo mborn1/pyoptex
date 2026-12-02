@@ -235,7 +235,7 @@ class BudgetConstraints:
                     comp_tables[j] = table
             tables.append(comp_tables)
 
-        # Base cost plus the smallest possible factor part must not be negative
+        # Base cost plus the smallest possible factor part must not be negative (rounding of the base cost aside)
         self.component_min_costs = np.zeros(len(components))
         for i, ((r, comp), comp_tables) in enumerate(zip(components, tables, strict=True)):
             if not is_finite_number(comp.base_cost) or comp.aggregation not in (None, *AGGREGATIONS):
@@ -243,7 +243,7 @@ class BudgetConstraints:
             mins = [float(t.min()) for t in comp_tables.values()] or [0.0]
             part = sum(mins) if comp.aggregation == "sequential" else (max(mins) if comp.aggregation else 0.0)
             self.component_min_costs[i] = comp.base_cost + part
-            if self.component_min_costs[i] < 0:
+            if self.component_min_costs[i] < -1e-9 * abs(comp.base_cost):
                 problems.append(
                     f"resource {resources[r].name!r}, component {comp.name!r}: the base cost plus the smallest "
                     f"possible factor part is {self.component_min_costs[i]:g}, and must not be negative"
