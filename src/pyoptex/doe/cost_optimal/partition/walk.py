@@ -289,7 +289,7 @@ def _category_arrays(bc: BudgetConstraints, category: int) -> tuple:
         base_cost[r, : len(components)] = bc.base_costs[components]
         for c, i in enumerate(components):
             for j, table in bc.component_tables[i].items():
-                cost_matrix[(r, c, j, *(slice(n) for n in table.shape))] = table
+                cost_matrix[r, c, j][tuple(slice(0, n) for n in table.shape)] = table
         cost_agg_mode[r, : len(components)] = bc.component_aggregations[components]
         non_zero_costs[r, : len(components)] = bc.non_zero_costs[components]
     return base_cost, cost_matrix, cost_agg_mode, non_zero_costs
