@@ -151,6 +151,8 @@ class BudgetConstraints:
 
         if len(resources) == 0:
             problems.append("there must be at least one resource")
+        if len(self.factors) == 0:
+            problems.append("there must be at least one factor")
         for name in {n for n in self.resource_names if self.resource_names.count(n) > 1}:
             problems.append(f"there are several resources named {name!r}")
 
@@ -311,7 +313,9 @@ class BudgetConstraints:
     @staticmethod
     def _budgets(resources: Sequence[Resource], problems: list[str]) -> np.ndarray:
         """The budget of every resource in every partition, nan where it is carried over."""
-        entries = [list(r.budget) if isinstance(r.budget, (list, tuple, np.ndarray)) else [r.budget] for r in resources]
+        entries: list[list] = [
+            list(r.budget) if np.iterable(r.budget) and not isinstance(r.budget, str) else [r.budget] for r in resources
+        ]
         n_partitions = max([len(e) for e in entries] + [1])
         budgets = np.full((len(resources), n_partitions), np.nan)
         own = np.zeros((len(resources), n_partitions), dtype=np.bool_)
