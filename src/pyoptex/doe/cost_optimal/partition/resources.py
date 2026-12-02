@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from ..utils import Factor
 from .cost_tables import cost_table, is_finite_number, level_values, read_workbook
@@ -346,7 +347,8 @@ class BudgetConstraints:
     def to_dict(self) -> dict:
         """
         A description of the constraints in plain lists and numbers, with the cost
-        tables (not the functions or workbooks they came from), for JSON.
+        tables (not the functions or workbooks they came from) and the levels they
+        belong to, for JSON.
 
         Returns
         -------
@@ -376,26 +378,39 @@ class BudgetConstraints:
         mixture_rest = None
         if self.mixture_rest is not None:
             mixture_rest = {"name": str(self.mixture_rest.name), "levels": level_values(self.mixture_rest)}
-        return {"resources": resources, "mixture_rest": mixture_rest}
+        levels = {str(f.name): level_values(f) for f in self.factors}
+        return {"resources": resources, "levels": levels, "mixture_rest": mixture_rest}
 
     @classmethod
     def from_dict(cls, data: dict, factors: Sequence[Factor]) -> "BudgetConstraints":
         """
         Build the constraints from the output of
         :py:meth:`to_dict <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints.to_dict>`.
+        The costs are matched to the levels of the factors by the levels they were saved with.
 
         Parameters
         ----------
         data : dict
             The description.
         factors : list(:py:class:`Factor <pyoptex.doe.cost_optimal.utils.Factor>`)
-            The factors of the design.
+            The factors of the design, with the same levels in any order.
 
         Returns
         -------
         budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints>`
             The constraints.
         """
+        levels = dict(data["levels"])
+        mixture_rest = None
+        if data.get("mixture_rest") is not None:
+            name, levels[name] = data["mixture_rest"]["name"], data["mixture_rest"]["levels"]
+            mixture_rest = Factor(name, type="mixture", levels=levels[name])
+
+        def labelled(name: str, table: list, category: str) -> pd.Series | pd.DataFrame:
+            if category == "transition":
+                return pd.DataFrame(table, index=levels[name], columns=levels[name])
+            return pd.Series(table, index=levels[name])
+
         resources = [
             Resource(
                 name=r["name"],
@@ -407,14 +422,11 @@ class BudgetConstraints:
                         category=c["category"],
                         base_cost=c["base_cost"],
                         aggregation=c["aggregation"],
-                        costs={f: np.array(t) for f, t in c["costs"].items()},
+                        costs={f: labelled(f, t, c["category"]) for f, t in c["costs"].items()},
                     )
                     for c in r["components"]
                 ],
             )
             for r in data["resources"]
         ]
-        mixture_rest = None
-        if data.get("mixture_rest") is not None:
-            mixture_rest = Factor(data["mixture_rest"]["name"], type="mixture", levels=data["mixture_rest"]["levels"])
         return cls(resources, factors, mixture_rest=mixture_rest)

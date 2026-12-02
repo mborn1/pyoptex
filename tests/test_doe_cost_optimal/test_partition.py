@@ -620,6 +620,24 @@ def test_cost_forms(tmp_path):
                 np.testing.assert_array_equal(cost, cost0)
                 assert m == m0
 
+    # Read back by label: with the levels of the factors in another order (tables per level and grids), the same runs
+    # cost the same
+    turned = [
+        Factor("A", type="categorical", levels=["z", "x", "y"]),
+        Factor("T", type="continuous", min=20, max=60, levels=[60, 20, 40]),
+        factors[2],
+        Factor("C", type="categorical", levels=["2", "3.5", "1"]),
+    ]
+    runs = rng.integers(0, 3, (30, 4))
+    position = np.array([[1, 2, 0], [1, 2, 0], [0, 1, 2], [2, 0, 1]])  # Per factor, where each level went
+    turned_runs = np.stack([position[j, runs[:, j]] for j in range(4)], axis=1)
+    read_back = BudgetConstraints.from_dict(json.loads(json.dumps(arrays.to_dict())), turned)
+    turned_params = create_parameters(turned, None)
+    costs = budget_cost(read_back)(encoded(turned, turned_runs, turned_params), turned_params)
+    for (cost, m, _), (cost0, m0, _) in zip(costs, fns[0](encoded(factors, runs, params), params), strict=True):
+        np.testing.assert_array_equal(cost, cost0)
+        assert m == m0
+
     # Labels denote the levels within rounding of the factor's own size: tiny levels are told apart, and what
     # rounding leaves of 0 still denotes 0
     computed = [-0.3 + 0.1 * i for i in range(7)]

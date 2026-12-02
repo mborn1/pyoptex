@@ -181,10 +181,10 @@ The factors come from the constraints, so the cost function does not take them.
 >>> budget_constraints = BudgetConstraints([time_resource, money_resource], factors)
 >>> cost_fn = budget_cost(budget_constraints)
 
-`budget_constraints.to_dict()` gives a description in plain lists and numbers (the tables, not
-the functions or workbooks they came from), which
+`budget_constraints.to_dict()` gives a description in plain lists and numbers (the tables with their
+levels, not the functions or workbooks they came from), which
 :py:meth:`BudgetConstraints.from_dict <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints.from_dict>`
-reads back.
+reads back. The levels of the factors it is given may be in another order.
 
 The costmap
 ^^^^^^^^^^^
