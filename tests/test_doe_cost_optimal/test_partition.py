@@ -620,6 +620,20 @@ def test_cost_forms(tmp_path):
                 np.testing.assert_array_equal(cost, cost0)
                 assert m == m0
 
+    # Labels denote the levels within rounding of the factor's own size: tiny levels are told apart, and what
+    # rounding leaves of 0 still denotes 0
+    computed = [-0.3 + 0.1 * i for i in range(7)]
+    assert 0 < abs(computed[3]) < 1e-15
+    for levels, labels in (
+        ([1e-10, 2e-10, 5e-10], [5e-10, 1e-10, 2e-10]),
+        ([-0.3, 0.0, 0.3], [computed[6], computed[0], computed[3]]),
+    ):
+        factor = [Factor("A", type="continuous", min=levels[0], max=levels[2], levels=levels)]
+        component = CostComponent("c", "execution", 0, "sequential", {"A": pd.Series([3, 1, 2], index=labels)})
+        fn = budget_cost(BudgetConstraints([Resource("r", 10, [component])], factor))
+        Y = np.array([[factor[0].normalize(v)] for v in levels])
+        assert fn(Y, create_parameters(factor, None))[0][0].tolist() == [1, 2, 3]
+
     # Labels stored as text stay as they are: years and long codes in a grid and in a row, decimals that are the same
     # number, and a level that reads as an empty cell
     codes, decimals = ["2020", "10000000001", "10000000002"], ["1.1", "1.10", "None"]

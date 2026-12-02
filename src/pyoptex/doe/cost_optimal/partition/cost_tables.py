@@ -3,6 +3,7 @@ Module converting the costs of the cost function framework into tables per level
 and reading them from a workbook.
 """
 
+import math
 import os
 from collections.abc import Callable, Sequence
 from numbers import Real
@@ -36,34 +37,45 @@ def level_values(factor: Factor) -> list:
     return [float(v) for v in factor.denormalize(np.asarray(factor.coords_)[:, 0])]
 
 
-def _same_label(label: Any, value: Any) -> bool:
+def _is_number(v: Any) -> bool:
+    return isinstance(v, Real) and not isinstance(v, bool)
+
+
+def _scale(values: Sequence) -> float:
+    """The largest number in size among the levels of a factor, 0 without numbers."""
+    return max((abs(float(v)) for v in values if _is_number(v)), default=0.0)
+
+
+def _same_label(label: Any, value: Any, scale: float) -> bool:
     """
-    Whether a label in a table denotes a level (or two labels the same one): numbers within rounding, anything
-    else by equality. A number and a text are the same when the text reads as that number, since Excel stores a
-    typed 1 as a number; two texts only when they are equal.
+    Whether a label in a table denotes a level (or two labels the same one): numbers within rounding of the
+    factor's levels, the largest of which has size `scale`, anything else by equality. A number and a text are
+    the same when the text reads as that number, since Excel stores a typed 1 as a number; two texts only when
+    they are equal.
     """
     if isinstance(label, str) != isinstance(value, str):
         try:
             label, value = (float(v) if isinstance(v, str) else v for v in (label, value))
         except ValueError:
             return False
-    if all(isinstance(v, Real) and not isinstance(v, bool) for v in (label, value)):
-        return bool(np.isclose(float(label), float(value), rtol=1e-9, atol=1e-9))
+    if _is_number(label) and _is_number(value):
+        return math.isclose(label, value, rel_tol=1e-9, abs_tol=1e-9 * scale)
     return bool(label == value)
 
 
 def _label_order(labels: Sequence, values: Sequence, what: str) -> tuple[list[int] | None, list[str]]:
     """The position of each level among the labels, or the problems with the labels."""
+    scale = _scale(values)
     order, missing, repeated = [], [], []
     for v in values:
-        matches = [i for i, label in enumerate(labels) if _same_label(label, v)]
+        matches = [i for i, label in enumerate(labels) if _same_label(label, v, scale)]
         order.append(matches[0] if len(matches) == 1 else -1)
         if len(matches) == 0:
             missing.append(v)
         elif len(matches) > 1:
             repeated.append(v)
     problems = []
-    unknown = [label for label in labels if not any(_same_label(label, v) for v in values)]
+    unknown = [label for label in labels if not any(_same_label(label, v, scale) for v in values)]
     if len(missing) > 0:
         problems.append(f"the {what} miss the levels {missing}")
     if len(repeated) > 0:
@@ -71,7 +83,7 @@ def _label_order(labels: Sequence, values: Sequence, what: str) -> tuple[list[in
     if len(unknown) > 0:
         problems.append(f"the {what} {unknown} are not levels of the factor (levels {list(values)})")
     for label in labels:
-        several = [v for v in values if _same_label(label, v)]
+        several = [v for v in values if _same_label(label, v, scale)]
         if len(several) > 1:
             problems.append(f"the {what} use {label!r} for several levels: {several}")
     return (order if len(problems) == 0 else None), problems
@@ -104,7 +116,7 @@ def cost_table(entry: Any, values: Sequence, transition: bool) -> tuple[np.ndarr
     k = len(values)
     shape = (k, k) if transition else (k,)
 
-    if isinstance(entry, Real) and not isinstance(entry, bool):
+    if _is_number(entry):
         # The same cost for every level, or for every change of level
         table = np.full(shape, float(entry))
         if transition:
@@ -162,7 +174,7 @@ def cost_table(entry: Any, values: Sequence, transition: bool) -> tuple[np.ndarr
 
 def is_finite_number(v: Any) -> bool:
     """Whether a value is a finite real number (not a boolean)."""
-    return isinstance(v, Real) and not isinstance(v, bool) and bool(np.isfinite(float(v)))
+    return _is_number(v) and bool(np.isfinite(float(v)))
 
 
 def _at(args: list) -> str:
@@ -243,8 +255,10 @@ def read_workbook(path: str | os.PathLike) -> tuple[dict[str, dict[str, pd.Serie
             if grid:
                 # A transition grid: the component's name in the corner, from-levels down, to-levels across
                 name = str(corner)
+                scale = _scale(labels)
                 if not (
-                    len(names) == len(labels) and all(_same_label(a, b) for a, b in zip(names, labels, strict=True))
+                    len(names) == len(labels)
+                    and all(_same_label(a, b, scale) for a, b in zip(names, labels, strict=True))
                 ):
                     problems.append(
                         f"{where}: the grid {name!r} must have the same levels down its side as across its top, "
