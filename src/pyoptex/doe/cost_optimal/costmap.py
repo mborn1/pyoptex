@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .partition.resources import CATEGORIES
+from .partition import resources
 
 
 class Costmap:
@@ -28,7 +28,7 @@ class Costmap:
         (second axis: startup, transition, execution, shutdown) and per run.
     """
 
-    CATEGORIES = CATEGORIES
+    CATEGORIES = resources.CATEGORIES
 
     def __init__(self, partition_ids: np.ndarray, costs: np.ndarray, resource_names: Sequence[str]) -> None:
         """
