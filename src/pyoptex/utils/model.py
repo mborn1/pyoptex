@@ -3,7 +3,7 @@ Module containing all the generic model functions
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any
 
@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from .comp import choice_bool
-from .design import x2fx
+from .design import encode_design, x2fx
 
 
 def partial_rsm(nquad, ntfi, nlin):
@@ -263,10 +263,11 @@ def mixture_scheffe_model(mixture_effects, process_effects=dict(), cross_order=N
         &\\sum_{k=1}^3 \\beta_k x_k + \\sum_{k=1}^2 \\sum_{l=k+1}^3 \\beta_{k,l} x_k x_l + \\\\
         &\\sum_{k=1}^2 [ \\sum_{i=1}^3 \\gamma_{k,i} x_i ] z_k + \\sum_{k=1}^1 \\sum_{l=k+1}^2 [\\sum_{i=1}^3 \\gamma_{k,l,i} x_i] z_k z_l + \\sum_{i=1}^2 [\\sum_{k=1}^2 \\sum_{l=k+1}^3 \\gamma_{k,l,i} x_k x_l] z_i + \\sum_{k=1}^2 z_k^2
 
-    .. warning::
-        This function is only to see the model used by
-        :py:func:`mixtureY2X <pyoptex.utils.model.mixtureY2X>`.
-        Do not use this with :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>`.
+    .. note::
+        This is the model of :py:func:`mixtureY2X <pyoptex.utils.model.mixtureY2X>`.
+        To change it, edit the returned model and pass it to
+        :py:func:`mixture_model2Y2X <pyoptex.utils.model.mixture_model2Y2X>`,
+        not to :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>`.
 
     Parameters
     ----------
@@ -443,39 +444,103 @@ def mixtureY2X(factors, mixture_effects, process_effects=dict(), cross_order=Non
     )
 
     # Create the mixture model
-    me, _ = mixture_effects
-    mcomp = "_mixture_comp_"
-    model = mixture_scheffe_model(mixture_effects, process_effects, cross_order, mcomp=mcomp)
+    model = mixture_scheffe_model(mixture_effects, process_effects, cross_order, mcomp="_mixture_comp_")
+    return mixture_model2Y2X(model, factors)
 
-    # Validate all factors are in model and vice-versa
+
+def mixture_model2Y2X(model: pd.DataFrame, factors: Sequence[Any]) -> Callable[[np.ndarray], np.ndarray]:
+    """
+    Creates a Y2X function from a mixture model, the counterpart of
+    :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>` for mixtures.
+
+    The model is a table like the one :py:func:`mixture_scheffe_model <pyoptex.utils.model.mixture_scheffe_model>`
+    returns, possibly edited: one row per term, with one column per factor and one column
+    for the omitted mixture component, whatever its name. The mixture components are the
+    mixture factors, and the omitted component is one minus their sum. It asserts that no
+    terms are linearly dependent on the mixture (the components sum to 1), so that the
+    model can be estimated.
+
+    Parameters
+    ----------
+    model : pd.DataFrame
+        The mixture model.
+    factors : list(:py:class:`Factor <pyoptex.utils.factor.Factor>`)
+        The factors of the experiment, at least one of them a mixture factor.
+
+    Returns
+    -------
+    Y2X : func(Y)
+        The function transforming the design matrix (Y) to
+        the model matrix (X).
+    """
+    assert isinstance(model, pd.DataFrame), "Model must be a dataframe"
     col_names = [str(f.name) for f in factors]
-    assert all(col in col_names for col in model if col != mcomp), "Not all model parameters are factors"
-    assert all(col in model.columns for col in col_names), "Not all factors are in the model"
-
-    ################################################
-
-    # Extract factor parameters
-    effect_types = np.concatenate(
-        (
-            np.array([1 if f.is_continuous else len(f.levels) for f in factors]),
-            np.array([1]),  # Add continuous final mixture component
-        )
+    others = [str(col) for col in model.columns if str(col) not in col_names]
+    assert all(col in model.columns for col in col_names) and len(others) == 1, (
+        "The model must have one column per factor and one for the omitted mixture component"
     )
+    assert any(f.is_mixture for f in factors), "A mixture model requires at least one mixture factor"
+    mcomp = others[0]
 
-    # Retrieve start of columns
+    # The omitted component is a continuous column after the factors
+    effect_types = np.array([*(1 if f.is_continuous else len(f.levels) for f in factors), 1])
     colstart = np.concatenate(([0], np.cumsum(np.where(effect_types == 1, effect_types, effect_types - 1))))
+    mixture_cols = np.array([colstart[i] for i, f in enumerate(factors) if f.is_mixture])
 
-    # Retrieve indices of mixture components (encoded)
-    me_idx_enc = np.array([colstart[col_names.index(e)] for e in me])
+    # Encode the model, in the order of the factors
+    model = model[[*col_names, mcomp]]
+    modelenc = encode_model(model.to_numpy(), effect_types, [*col_names, mcomp])
 
-    # Detect model in correct order
-    model = model[[*col_names, mcomp]].to_numpy()
-
-    # Encode model
-    modelenc = encode_model(model, effect_types, [*col_names, mcomp])
+    _assert_mixture_estimable(model, modelenc, effect_types, factors, mixture_cols)
 
     # A module-level function with a partial (not a closure) can be sent to worker processes
-    return partial(_mixture_x2fx, mixture_cols=me_idx_enc, modelenc=modelenc)
+    return partial(_mixture_x2fx, mixture_cols=mixture_cols, modelenc=modelenc)
+
+
+def _assert_mixture_estimable(model, modelenc, effect_types, factors, mixture_cols):
+    """
+    Asserts that the terms of a mixture model are not linearly dependent on the mixture,
+    from the model matrix at random points of the region: the mixture components (the
+    omitted one included) from a flat Dirichlet distribution, the other continuous factors
+    uniform in [-1, 1] and every level of a categorical factor equally often.
+    """
+    # A generator of its own, so that the global random state (and the designs after it) is unchanged.
+    # Enough points that a crossing with a categorical factor is not mistaken for a dependency.
+    rng = np.random.default_rng(0)
+    n = max(20 * len(modelenc), 100)
+    mixture = rng.dirichlet(np.ones(len(mixture_cols) + 1), size=n)
+    Y = np.zeros((n, len(factors)))
+    imix = 0
+    for i, f in enumerate(factors):
+        if f.is_mixture:
+            Y[:, i] = mixture[:, imix]
+            imix += 1
+        elif f.is_continuous:
+            Y[:, i] = rng.uniform(-1, 1, size=n)
+        else:
+            Y[:, i] = rng.permutation(np.arange(n) % len(f.levels))
+    Yenc = encode_design(Y, effect_types[:-1], [f.coords_ for f in factors])
+    X = _mixture_x2fx(Yenc, mixture_cols=mixture_cols, modelenc=modelenc)
+
+    # Columns of unit norm, so that the tolerance does not depend on how a factor is coded
+    norms = np.linalg.norm(X, axis=0)
+    norms[norms == 0] = 1
+    _, s, Vt = np.linalg.svd(X / norms, full_matrices=False)
+    full_rank = np.sum(s > s.max() * max(X.shape) * np.finfo(float).eps) == X.shape[1]
+    dependent = ""
+    if not full_rank:
+        # The terms with a nonzero entry in a null-space vector (the scaling keeps which entries are nonzero),
+        # as the encoded columns of each term
+        null = Vt[-1]
+        ncols = [len(encode_model(term[np.newaxis], effect_types)) for term in model.to_numpy()]
+        term_of_col = np.repeat(np.arange(len(model)), ncols)
+        names = model2names(model)
+        dependent = ", ".join(str(names[i]) for i in np.unique(term_of_col[np.abs(null) > 1e-8 * np.abs(null).max()]))
+    assert full_rank, (
+        f"The terms {dependent} are linearly dependent on a mixture (the components sum to 1), so they "
+        "cannot all be estimated; remove one of them. For example, an intercept with all the components, "
+        "or a component's square with all its blends."
+    )
 
 
 def _mixture_x2fx(Y, *, mixture_cols, modelenc):
