@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from pyoptex.doe.constraints import parse_constraints_script
+from pyoptex.doe.constraints import no_constraints, parse_constraints_script
 from pyoptex.doe.fixed_structure import Factor, RandomEffect, create_parameters, default_fn
 from pyoptex.doe.fixed_structure.cov import cov_time_trend
 from pyoptex.doe.fixed_structure.evaluate import estimation_variance_matrix, power, prediction_variance
@@ -92,6 +92,22 @@ def test_plot_design_space_constraints():
     assert 0.49 < x[y == 1].max() <= 0.5
     for level in (0, 2):
         assert x[y == level].min() == -1 and x[y == level].max() == 1
+
+
+def test_constraints_script_rebuilds():
+    """
+    A parsed constraint keeps a script that rebuilds it, also after exclude=False and after combining constraints
+    with different eps. eps is written out exactly (1e-15 would print in scientific notation) without touching a
+    factor name containing eps.
+    """
+    a = parse_constraints_script("`x` > 0.5", FACTORS, exclude=False)
+    b = parse_constraints_script('(`C` == "L1") & (`y` < 0 - eps)', FACTORS, eps=1e-3)
+    assert str(parse_constraints_script((a | b).script, FACTORS)) == str(a | b)
+    assert (a | no_constraints).script is None
+
+    factors = [Factor("eps_x")]
+    d = parse_constraints_script("`eps_x` > eps", factors, eps=1e-15)
+    assert str(parse_constraints_script(d.script, factors)) == str(d)
 
 
 def test_plot_design_space_mixture():

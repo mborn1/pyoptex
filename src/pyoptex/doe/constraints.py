@@ -128,7 +128,9 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
     -------
     constraint : :py:class:`Col <pyoptex.doe.constraints.Col>`
         The root constraint which can be converted to a function to evaluate
-        either the encoded or decoded design matrix.
+        either the encoded or decoded design matrix. Its `script` attribute, with
+        eps written out as its value, rebuilds the same constraint with
+        ``parse_constraints_script(constraint.script, factors)``.
     """
     # Extract column names
     col_names = [str(f.name) for f in factors]
@@ -155,6 +157,14 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
             cst = x[:closing_brace] + re.sub(r"[\.\d]+", create_cst_col, x[closing_brace:])
         return cst
 
+    # The caller's script with eps written out as its value (positional: the parser cannot read 1e-06),
+    # so that it rebuilds the same constraint on its own. Factor names and levels are left alone.
+    user_script = re.sub(
+        r'`.*?`|".*?"|\beps\b',
+        lambda m: np.format_float_positional(float(eps)) if m.group(0) == "eps" else m.group(0),
+        script,
+    )
+
     # Create the script
     script = re.sub(r'"(.*?)"', lambda m: f'Col("{m.group(1)}", None)', script)
     script = re.sub(r"`(.*?)`", name2col, script)
@@ -173,6 +183,7 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
             "eps": Col(eps, None),
         },
     )
+    tree.script = user_script if exclude else f"~({user_script})"
     return tree
 
 
@@ -200,6 +211,9 @@ class Col:
         Whether this column is a constant
     is_categorical : bool
         Whether this is a categorical column
+    script : str or None
+        The constraints script this constraint was parsed from, or None when there is none, such as
+        for `no_constraints`.
     """
 
     CATEGORICAL_MSG = "Can only perform comparison with categorical columns"
@@ -210,6 +224,7 @@ class Col:
         self.colstart = colstart
         self.is_constant = self.factor is None
         self.is_categorical = (self.factor is not None) and (self.factor.is_categorical)
+        self.script = None
 
         self.col_encoded_ = self.col
         self.col_normalized_ = self.col
@@ -309,6 +324,12 @@ class Col:
             if self.col not in other.factor.levels:
                 raise ValueError(f"Categorical comparison unknown: {self.col} not in levels {other.factor.levels}")
 
+    def _keep_script(self, col, script, other=None):
+        """Sets the script on a combination of parsed constraints when every part has one."""
+        if self.script is not None and (other is None or other.script is not None):
+            col.script = script
+        return col
+
     ##############################################
     def __pos__(self):
         self.__validate_unary__()
@@ -324,7 +345,7 @@ class Col:
 
     def __invert__(self):
         self.__validate_unary__()
-        return UnaryCol(self, prefix="~")
+        return self._keep_script(UnaryCol(self, prefix="~"), f"~({self.script})")
 
     ##############################################
     def __add__(self, other):
@@ -381,11 +402,11 @@ class Col:
 
     def __and__(self, other):
         self.__validate_binary__(other)
-        return BinaryCol(self, other, "&")
+        return self._keep_script(BinaryCol(self, other, "&"), f"({self.script}) & ({other.script})", other)
 
     def __or__(self, other):
         self.__validate_binary__(other)
-        return BinaryCol(self, other, "|")
+        return self._keep_script(BinaryCol(self, other, "|"), f"({self.script}) | ({other.script})", other)
 
     def __xor__(self, other):
         self.__validate_binary__(other)
