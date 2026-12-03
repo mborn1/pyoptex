@@ -3,7 +3,9 @@ Module containing all the generic model functions
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from functools import partial
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -472,12 +474,14 @@ def mixtureY2X(factors, mixture_effects, process_effects=dict(), cross_order=Non
     # Encode model
     modelenc = encode_model(model, effect_types, [*col_names, mcomp])
 
-    # Define Y2X
-    def Y2X(Y):
-        Y = np.concatenate((Y, np.expand_dims(1 - np.sum(Y[:, me_idx_enc], axis=1), 1)), axis=1)
-        return x2fx(Y, modelenc)
+    # A module-level function with a partial (not a closure) can be sent to worker processes
+    return partial(_mixture_x2fx, mixture_cols=me_idx_enc, modelenc=modelenc)
 
-    return Y2X
+
+def _mixture_x2fx(Y, *, mixture_cols, modelenc):
+    # Append the omitted mixture component: one minus the others
+    Y = np.concatenate((Y, np.expand_dims(1 - np.sum(Y[:, mixture_cols], axis=1), 1)), axis=1)
+    return x2fx(Y, modelenc)
 
 
 def identityY2X(Y):
@@ -621,6 +625,48 @@ def model2encnames(model, effect_types, col_names=None):
     col_names_model = model2names(model_enc, col_names_enc)
 
     return col_names_model
+
+
+def _modelenc2terms(modelenc: np.ndarray, colstart: np.ndarray, factors: Sequence[Any]) -> list[tuple[str, np.ndarray]]:
+    """
+    Rebuilds the terms of a model from its encoded form (the `modelenc` of
+    :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>`): every term's name and its
+    columns in the model matrix. The intercept is the term without any factor (named 'cst').
+
+    Each row of `modelenc` is one column of the model matrix. Per row, the encoded columns
+    of each factor collapse into one entry: the factor's power for a continuous factor,
+    1 for a categorical factor whose columns are not all 0. Consecutive rows with the same
+    collapsed entries form one term, as :py:func:`encode_model <pyoptex.utils.model.encode_model>`
+    gives a term with a categorical factor one row per level but the last.
+
+    Parameters
+    ----------
+    modelenc : np.array(2d)
+        The encoded model, one row per column of the model matrix and one column per encoded factor column.
+    colstart : np.array(1d)
+        The start column of each factor in the encoded design, with the total number of columns at the end.
+    factors : list(:py:class:`Factor <pyoptex.utils.factor.FactorMixin>`)
+        The factors, in the order of the encoded design.
+
+    Returns
+    -------
+    terms : list(tuple(str, np.array(1d)))
+        The name of each term (as :py:func:`model2names <pyoptex.utils.model.model2names>`)
+        and its columns in the model matrix.
+    """
+    # Collapse the encoded columns of every factor into one entry per row
+    collapsed = np.zeros((len(modelenc), len(factors)), dtype=modelenc.dtype)
+    for i, f in enumerate(factors):
+        cols = modelenc[:, colstart[i] : colstart[i + 1]]
+        collapsed[:, i] = cols[:, 0] if f.is_continuous else np.any(cols != 0, axis=1)
+
+    # Consecutive rows with the same entries form one term
+    new_term = np.concatenate(([True], np.any(collapsed[1:] != collapsed[:-1], axis=1)))
+    starts = np.concatenate((np.flatnonzero(new_term), [len(modelenc)]))
+
+    model = pd.DataFrame(collapsed[starts[:-1]], columns=[str(f.name) for f in factors])
+    names = model2names(model)
+    return [(str(names[i]), np.arange(starts[i], starts[i + 1])) for i in range(len(names))]
 
 
 ################################################
