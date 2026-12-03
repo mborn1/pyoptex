@@ -13,7 +13,12 @@ import pandas as pd
 
 from ...utils.design import decode_design
 from .costmap import Costmap
-from .partition.resources import CATEGORIES, BudgetConstraints, CostComponent, Resource  # noqa: F401 (BudgetConstraints, CostComponent and Resource are re-exported)
+from .partition.resources import (  # noqa: F401 (BudgetConstraints, CostComponent and Resource are re-exported)
+    CATEGORIES,
+    BudgetConstraints,
+    CostComponent,
+    Resource,
+)
 from .partition.walk import _category_arrays, _cost
 from .utils import Factor
 

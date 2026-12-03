@@ -21,7 +21,6 @@ from pyoptex.utils.design import encode_design
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
 
-
 #######################################################################
 # The definition, written out for clarity rather than speed
 #######################################################################
