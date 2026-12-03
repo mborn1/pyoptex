@@ -1,11 +1,14 @@
+import re
 from multiprocessing.reduction import ForkingPickler
 
 import numpy as np
+import pandas as pd
+import pytest
 
 from pyoptex._seed import set_seed
 from pyoptex.doe.fixed_structure import Factor, create_fixed_structure_design, create_parameters, default_fn
 from pyoptex.doe.fixed_structure.metric import Dopt
-from pyoptex.utils.model import mixtureY2X
+from pyoptex.utils.model import mixture_model2Y2X, mixture_scheffe_model, mixtureY2X
 from tests._helpers import assert_frame_equal, load_reference
 
 
@@ -40,3 +43,52 @@ def test_mixture():
     # The Y2X function can go to worker processes: the copy gives the same model matrix
     restored = ForkingPickler.loads(ForkingPickler.dumps(Y2X))
     np.testing.assert_array_equal(restored(state.Y), Y2X(state.Y))
+
+
+_MIXTURE_FACTORS = [Factor(name, type="mixture") for name in "ABC"] + [Factor("P")]
+
+
+def _with_term(model, **powers):
+    """The model with one more term."""
+    return pd.concat([model, pd.DataFrame([{col: powers.get(col, 0) for col in model.columns}])], ignore_index=True)
+
+
+def test_mixture_model2Y2X_edited_model():
+    """
+    The Scheffé model of three mixture factors, a process factor and their crossings (mixture_scheffe_model),
+    with the blend A * B dropped: the same model matrix as mixtureY2X without that term's column.
+    """
+    model = mixture_scheffe_model((("A", "B", "C"), "tfi"), {"P": "lin"}, "lin", mcomp="D")
+    blend = np.flatnonzero((model["A"] == 1) & (model["B"] == 1) & (model.drop(columns=["A", "B"]) == 0).all(axis=1))
+    assert len(blend) == 1
+    edited = model.drop(index=blend)
+
+    # An encoded design of a few runs: the components (fractions of A, B and C, D the rest) and P
+    rng = np.random.default_rng(1)
+    Y = np.column_stack((rng.dirichlet(np.ones(4), size=6)[:, :3], rng.uniform(-1, 1, size=6)))
+    full = mixtureY2X(_MIXTURE_FACTORS, (("A", "B", "C"), "tfi"), {"P": "lin"}, "lin")(Y)
+    np.testing.assert_allclose(mixture_model2Y2X(edited, _MIXTURE_FACTORS)(Y), np.delete(full, blend, axis=1))
+
+
+@pytest.mark.parametrize(
+    ("model", "terms"),
+    [
+        # An intercept next to all the components: A + B + C + D = 1
+        (_with_term(mixture_scheffe_model((("A", "B", "C"), "lin"), {"P": "lin"}, mcomp="D")), "A, B, C, D, cst"),
+        # A^2 next to all of A's blends: A^2 = A (1 - B - C - D)
+        (
+            _with_term(mixture_scheffe_model((("A", "B", "C"), "tfi"), {"P": "lin"}, mcomp="D"), A=2),
+            "A, A * B, A * C, A * D, A^2",
+        ),
+        # A process main effect next to all its crossings with the components: P = P (A + B + C + D)
+        (
+            _with_term(mixture_scheffe_model((("A", "B", "C"), "lin"), {"P": "lin"}, "lin", mcomp="D"), P=1),
+            "P * D, A * P, B * P, C * P, P",
+        ),
+    ],
+    ids=["intercept", "square", "process"],
+)
+def test_mixture_model2Y2X_dependent_terms(model, terms):
+    """Terms that are linearly dependent on the mixture cannot all be estimated: the error names them."""
+    with pytest.raises(ValueError, match=re.escape(f"The terms {terms} are linearly dependent on a mixture")):
+        mixture_model2Y2X(model, _MIXTURE_FACTORS)
