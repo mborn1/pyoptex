@@ -522,11 +522,16 @@ def _assert_mixture_estimable(model, modelenc, effect_types, factors, mixture_co
     Yenc = encode_design(Y, effect_types[:-1], [f.coords_ for f in factors])
     X = _mixture_x2fx(Yenc, mixture_cols=mixture_cols, modelenc=modelenc)
 
-    full_rank = np.linalg.matrix_rank(X) == X.shape[1]
+    # Columns of unit norm, so that the tolerance does not depend on how a factor is coded
+    norms = np.linalg.norm(X, axis=0)
+    norms[norms == 0] = 1
+    _, s, Vt = np.linalg.svd(X / norms, full_matrices=False)
+    full_rank = np.sum(s > s.max() * max(X.shape) * np.finfo(float).eps) == X.shape[1]
     dependent = ""
     if not full_rank:
-        # The terms with a nonzero entry in a null-space vector, as the encoded columns of each term
-        null = np.linalg.svd(X)[2][-1]
+        # The terms with a nonzero entry in a null-space vector (the scaling keeps which entries are nonzero),
+        # as the encoded columns of each term
+        null = Vt[-1]
         ncols = [len(encode_model(term[np.newaxis], effect_types)) for term in model.to_numpy()]
         term_of_col = np.repeat(np.arange(len(model)), ncols)
         names = model2names(model)
