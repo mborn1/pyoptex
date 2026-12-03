@@ -456,7 +456,9 @@ def mixture_model2Y2X(model: pd.DataFrame, factors: Sequence[Any]) -> Callable[[
     The model is a table like the one :py:func:`mixture_scheffe_model <pyoptex.utils.model.mixture_scheffe_model>`
     returns, possibly edited: one row per term, with one column per factor and one column
     for the omitted mixture component, whatever its name. The mixture components are the
-    mixture factors, and the omitted component is one minus their sum.
+    mixture factors, and the omitted component is one minus their sum. It asserts that no
+    terms are linearly dependent on the mixture (the components sum to 1), so that the
+    model can be estimated.
 
     Parameters
     ----------
@@ -470,12 +472,6 @@ def mixture_model2Y2X(model: pd.DataFrame, factors: Sequence[Any]) -> Callable[[
     Y2X : func(Y)
         The function transforming the design matrix (Y) to
         the model matrix (X).
-
-    Raises
-    ------
-    ValueError
-        If terms of the model are linearly dependent on the mixture (the components
-        sum to 1), so that they cannot all be estimated.
     """
     assert isinstance(model, pd.DataFrame), "Model must be a dataframe"
     col_names = [str(f.name) for f in factors]
@@ -503,14 +499,15 @@ def mixture_model2Y2X(model: pd.DataFrame, factors: Sequence[Any]) -> Callable[[
 
 def _assert_mixture_estimable(model, modelenc, effect_types, factors, mixture_cols):
     """
-    Raises a ValueError if the terms of a mixture model are linearly dependent on the
-    mixture, from the model matrix at random points of the region: the mixture components
-    (the omitted one included) from a flat Dirichlet distribution, the other continuous
-    factors uniform in [-1, 1] and the categorical factors at a random level.
+    Asserts that the terms of a mixture model are not linearly dependent on the mixture,
+    from the model matrix at random points of the region: the mixture components (the
+    omitted one included) from a flat Dirichlet distribution, the other continuous factors
+    uniform in [-1, 1] and every level of a categorical factor equally often.
     """
-    # A generator of its own, so that the global random state (and the designs after it) is unchanged
+    # A generator of its own, so that the global random state (and the designs after it) is unchanged.
+    # Enough points that a crossing with a categorical factor is not mistaken for a dependency.
     rng = np.random.default_rng(0)
-    n = max(2 * len(modelenc), 10)
+    n = max(20 * len(modelenc), 100)
     mixture = rng.dirichlet(np.ones(len(mixture_cols) + 1), size=n)
     Y = np.zeros((n, len(factors)))
     imix = 0
@@ -521,22 +518,24 @@ def _assert_mixture_estimable(model, modelenc, effect_types, factors, mixture_co
         elif f.is_continuous:
             Y[:, i] = rng.uniform(-1, 1, size=n)
         else:
-            Y[:, i] = rng.integers(len(f.levels), size=n)
+            Y[:, i] = rng.permutation(np.arange(n) % len(f.levels))
     Yenc = encode_design(Y, effect_types[:-1], [f.coords_ for f in factors])
     X = _mixture_x2fx(Yenc, mixture_cols=mixture_cols, modelenc=modelenc)
 
-    if np.linalg.matrix_rank(X) < X.shape[1]:
+    full_rank = np.linalg.matrix_rank(X) == X.shape[1]
+    dependent = ""
+    if not full_rank:
         # The terms with a nonzero entry in a null-space vector, as the encoded columns of each term
         null = np.linalg.svd(X)[2][-1]
         ncols = [len(encode_model(term[np.newaxis], effect_types)) for term in model.to_numpy()]
         term_of_col = np.repeat(np.arange(len(model)), ncols)
-        dependent = np.unique(term_of_col[np.abs(null) > 1e-8 * np.abs(null).max()])
         names = model2names(model)
-        raise ValueError(
-            f"The terms {', '.join(str(names[i]) for i in dependent)} are linearly dependent on a mixture "
-            "(the components sum to 1), so they cannot all be estimated; remove one of them. For example, "
-            "an intercept with all the components, or a component's square with all its blends."
-        )
+        dependent = ", ".join(str(names[i]) for i in np.unique(term_of_col[np.abs(null) > 1e-8 * np.abs(null).max()]))
+    assert full_rank, (
+        f"The terms {dependent} are linearly dependent on a mixture (the components sum to 1), so they "
+        "cannot all be estimated; remove one of them. For example, an intercept with all the components, "
+        "or a component's square with all its blends."
+    )
 
 
 def _mixture_x2fx(Y, *, mixture_cols, modelenc):

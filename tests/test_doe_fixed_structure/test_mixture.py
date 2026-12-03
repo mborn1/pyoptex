@@ -90,5 +90,17 @@ def test_mixture_model2Y2X_edited_model():
 )
 def test_mixture_model2Y2X_dependent_terms(model, terms):
     """Terms that are linearly dependent on the mixture cannot all be estimated: the error names them."""
-    with pytest.raises(ValueError, match=re.escape(f"The terms {terms} are linearly dependent on a mixture")):
+    with pytest.raises(AssertionError, match=re.escape(f"The terms {terms} are linearly dependent on a mixture")):
         mixture_model2Y2X(model, _MIXTURE_FACTORS)
+
+
+def test_mixture_model2Y2X_categorical_crossing():
+    """
+    Two components (A and the omitted one) crossed with a 3-level categorical process factor are estimable, so the
+    check accepts the model: one column per component and two per crossing. With too few check points, or levels
+    that are not all sampled often enough, such a crossing looks like a dependency.
+    """
+    factors = [Factor("A", type="mixture"), Factor("C", type="categorical", levels=list("xyz"))]
+    Y2X = mixtureY2X(factors, (("A",), "lin"), {"C": "lin"}, "lin")
+    Y = np.array([[0.2, 1, 0], [0.5, 0, 1], [0.7, -1, -1]])
+    assert Y2X(Y).shape == (3, 2 + 2 * 2)
