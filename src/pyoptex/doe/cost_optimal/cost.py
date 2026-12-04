@@ -1092,6 +1092,13 @@ class BudgetCost:
         self._last_Y, self._last_results = Y, (costs, charged, partitions, left_after)
         return self._last_results
 
+    def __getstate__(self) -> dict:
+        # The cache stays behind: a pickle gives its read-only arrays back writable, so the first call in the other
+        # process builds them again. Where the walk starts after the prior is kept
+        state = self.__dict__.copy()
+        state["_last_Y"], state["_last_results"] = None, ()
+        return state
+
     def __call__(self, Y: np.ndarray, params) -> list[tuple[np.ndarray, float, np.ndarray]]:
         costs: list[tuple[np.ndarray, float, np.ndarray]] = self._fn(Y, params)
         return costs

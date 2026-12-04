@@ -983,12 +983,14 @@ def test_codex_snapshot():
     assert costmap.partition_ids.tolist() == ref["partition_ids"]
     np.testing.assert_allclose(state.cost_Y, ref["cost_Y"], rtol=1e-6)
 
-    # Sent to another process (parallel generation), the cost function computes the same costs and costmap
+    # Sent to another process (parallel generation), the cost function computes the same costs and costmap, and
+    # they are read-only there too
     restored = ForkingPickler.loads(ForkingPickler.dumps(cost_fn))
     for (c, m, i), (rc, rm, ri) in zip(cost_fn(state.Y, params), restored(state.Y, params), strict=True):
         np.testing.assert_array_equal(rc, c)
         assert rm == m
         np.testing.assert_array_equal(ri, i)
+        assert not rc.flags.writeable and not ri.flags.writeable
     restored_costmap = restored.costmap(state.Y)
     np.testing.assert_array_equal(restored_costmap.costs, costmap.costs)
     np.testing.assert_array_equal(restored_costmap.partition_ids, costmap.partition_ids)
