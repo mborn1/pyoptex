@@ -70,8 +70,11 @@ class Costmap:
         start : np.array(2d)
             The start per resource (rows) and run (columns).
         """
+        # The sum of the earlier runs, not the sum up to the run minus its own cost, which loses a small cost after
+        # a large one
         cost = self.cost
-        start: np.ndarray = np.cumsum(cost, axis=1) - cost
+        start = np.zeros_like(cost)
+        start[:, 1:] = np.cumsum(cost[:, :-1], axis=1)
         return start
 
     @property

@@ -15,6 +15,7 @@ pytestmark = pytest.mark.filterwarnings("ignore:Metric is .*:UserWarning")
 from pyoptex.doe.cost_optimal import Factor
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
 from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Resource, budget_cost
+from pyoptex.doe.cost_optimal.costmap import Costmap
 from pyoptex.doe.cost_optimal.metric import Dopt
 from pyoptex.doe.cost_optimal.partition.resources import CATEGORIES
 from pyoptex.utils.design import encode_design
@@ -323,6 +324,10 @@ def test_cost_equals_definition():
         "new runs start after the prior",
         "new runs continue the prior's last partition (it is the last)",
     }
+
+    # A run starts after the earlier runs: a small cost before a large one is not lost
+    costmap = Costmap(np.array([0, 0]), np.array([[[0.0, 0], [0, 0], [1, 1e16], [0, 0]]]), ["r"])
+    assert costmap.start.tolist() == [[0, 1]]
 
 
 def test_prior_partitions_are_closed():
