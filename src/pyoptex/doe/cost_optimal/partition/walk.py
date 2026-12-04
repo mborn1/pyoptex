@@ -53,11 +53,12 @@ def _compute_single_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
     The cost per resource of every run for the components of one category that depend
     on the run alone (startup, execution or shutdown). Per component the base cost, plus
     the sum (mode 1) or the largest (mode 2) of the costs of the factors with non-zero costs.
-    Shapes: base_cost and cost_agg_mode (R, S), cost_matrix (R, S, K, L),
-    non_zero_costs (R, S, K), -1 terminated.
+    Shapes: base_cost and cost_agg_mode (R, S), cost_matrix (R, S, T, L), non_zero_costs
+    (R, S, T): per component its tables, and the factor column of each, -1 after the last.
     """
     N = index_matrix.shape[0]
     R, S = base_cost.shape
+    T = non_zero_costs.shape[2]
     res_final = np.empty((R, N), dtype=np.float64)
 
     for run in range(N):
@@ -68,18 +69,20 @@ def _compute_single_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
 
                 if mode == 1:  # SUM
                     tmp = 0.0
-                    for fct in non_zero_costs[rsc, cst]:
+                    for t in range(T):
+                        fct = non_zero_costs[rsc, cst, t]
                         if fct == -1:
                             break
-                        tmp += cost_matrix[rsc, cst, fct, index_matrix[run, fct]]
+                        tmp += cost_matrix[rsc, cst, t, index_matrix[run, fct]]
                     sum_over_cst += base_cost[rsc, cst] + tmp
 
                 elif mode == 2:  # MAX
                     tmp_max = 0.0
-                    for fct in non_zero_costs[rsc, cst]:
+                    for t in range(T):
+                        fct = non_zero_costs[rsc, cst, t]
                         if fct == -1:
                             break
-                        val = cost_matrix[rsc, cst, fct, index_matrix[run, fct]]
+                        val = cost_matrix[rsc, cst, t, index_matrix[run, fct]]
                         if val > tmp_max:
                             tmp_max = val
                     sum_over_cst += base_cost[rsc, cst] + tmp_max
@@ -96,11 +99,12 @@ def _compute_single_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
 def _compute_change_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non_zero_costs):
     """
     The transition cost per resource of every run, from the previous run's levels to
-    its own. As :py:func:`_compute_single_run`, with cost_matrix (R, S, K, L, L).
+    its own. As :py:func:`_compute_single_run`, with cost_matrix (R, S, T, L, L).
     The first run has no previous run and costs nothing.
     """
     N = index_matrix.shape[0]
     R, S = base_cost.shape
+    T = non_zero_costs.shape[2]
     res_final = np.zeros((R, N), dtype=np.float64)
 
     # Start at run=1, as run=0 has no previous run
@@ -112,18 +116,20 @@ def _compute_change_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
 
                 if mode == 1:  # SUM
                     tmp = 0.0
-                    for fct in non_zero_costs[rsc, cst]:
+                    for t in range(T):
+                        fct = non_zero_costs[rsc, cst, t]
                         if fct == -1:
                             break
-                        tmp += cost_matrix[rsc, cst, fct, index_matrix[run - 1, fct], index_matrix[run, fct]]
+                        tmp += cost_matrix[rsc, cst, t, index_matrix[run - 1, fct], index_matrix[run, fct]]
                     sum_over_cst += base_cost[rsc, cst] + tmp
 
                 elif mode == 2:  # MAX
                     tmp_max = 0.0
-                    for fct in non_zero_costs[rsc, cst]:
+                    for t in range(T):
+                        fct = non_zero_costs[rsc, cst, t]
                         if fct == -1:
                             break
-                        val = cost_matrix[rsc, cst, fct, index_matrix[run - 1, fct], index_matrix[run, fct]]
+                        val = cost_matrix[rsc, cst, t, index_matrix[run - 1, fct], index_matrix[run, fct]]
                         if val > tmp_max:
                             tmp_max = val
                     sum_over_cst += base_cost[rsc, cst] + tmp_max
@@ -270,26 +276,28 @@ def _category_arrays(bc: BudgetConstraints, category: int) -> tuple:
     """
     The arrays of the components of one category, per resource, padded to the largest
     number of components of that category in a resource: (base_cost, cost_matrix,
-    cost_agg_mode, non_zero_costs). Padding components cost nothing. The cost matrix is
-    as many levels wide as the largest table of the category.
+    cost_agg_mode, non_zero_costs). Padding components cost nothing. The tables of a
+    component are by their position in its own list, not by factor column, so the cost
+    matrix has as many tables as the component with the most, each as many levels wide as
+    the largest table of the category.
     """
     n_resources = bc.budgets.shape[0]
     is_category = bc.component_categories == category
     per_resource = [np.flatnonzero(is_category & (bc.component_resources == r)) for r in range(n_resources)]
     n_components = max(len(c) for c in per_resource)
-    n_columns = bc.non_zero_costs.shape[1]
+    n_tables = max((len(bc.component_tables[i]) for i in np.flatnonzero(is_category)), default=0)
     width = max((len(t) for i in np.flatnonzero(is_category) for t in bc.component_tables[i].values()), default=1)
     levels = (width, width) if category == CATEGORIES.index("transition") else (width,)
 
     base_cost = np.zeros((n_resources, n_components))
-    cost_matrix = np.zeros((n_resources, n_components, n_columns, *levels))
+    cost_matrix = np.zeros((n_resources, n_components, n_tables, *levels))
     cost_agg_mode = np.zeros((n_resources, n_components), dtype=np.int64)
-    non_zero_costs = np.full((n_resources, n_components, n_columns), -1, dtype=np.int64)
+    non_zero_costs = np.full((n_resources, n_components, n_tables), -1, dtype=np.int64)
     for r, components in enumerate(per_resource):
         base_cost[r, : len(components)] = bc.base_costs[components]
         for c, i in enumerate(components):
-            for j, table in bc.component_tables[i].items():
-                cost_matrix[r, c, j][tuple(slice(0, n) for n in table.shape)] = table
+            for t, table in enumerate(bc.component_tables[i].values()):
+                cost_matrix[r, c, t][tuple(slice(0, n) for n in table.shape)] = table
         cost_agg_mode[r, : len(components)] = bc.component_aggregations[components]
-        non_zero_costs[r, : len(components)] = bc.non_zero_costs[components]
+        non_zero_costs[r, : len(components)] = bc.non_zero_costs[components, :n_tables]
     return base_cost, cost_matrix, cost_agg_mode, non_zero_costs
