@@ -3,6 +3,7 @@ Module containing all the cost functions of the cost optimal designs
 """
 
 import re
+import warnings
 from collections.abc import Callable, Sequence
 from functools import partial, wraps
 
@@ -11,6 +12,14 @@ import numpy as np
 import pandas as pd
 
 from ...utils.design import decode_design
+from .costmap import Costmap
+from .partition.resources import (  # noqa: F401 (BudgetConstraints, CostComponent and Resource are re-exported)
+    CATEGORIES,
+    BudgetConstraints,
+    CostComponent,
+    Resource,
+)
+from .partition.walk import _category_arrays, _cost
 from .utils import Factor
 
 
@@ -893,3 +902,344 @@ def _max_changes_cost(Y, *, cols, max_changes):
     changes = np.zeros(len(Y))
     changes[1:] = np.any(np.diff(Y[:, cols], axis=0), axis=1).astype(int)
     return [(changes, max_changes, np.arange(len(Y)))]
+
+
+# The cost function framework: any cost problem described as BudgetConstraints (resources, partitioned
+# budgets and startup, transition, execution and shutdown components), costed by the walk in partition/
+
+
+class BudgetCost:
+    """
+    The cost function of the cost function framework, created by
+    :py:func:`budget_cost <pyoptex.doe.cost_optimal.cost.budget_cost>`.
+    An object rather than a function, so that it keeps its costmap, its
+    constraints and where the walk starts after the prior when it is sent to
+    another process.
+
+    On its first call, and again for parameters with other factors, it checks
+    that the factors in `params` are those of the constraints. On its first
+    call, and again for parameters with another prior, it walks the prior in
+    `params.prior` and keeps where the new runs start: in the partition after
+    the prior's last one, or in the last partition if the prior reaches it.
+    Until then, its costmap treats the whole design as new runs. A design must
+    start with the prior, and the returned cost arrays are read-only.
+
+    Parameters
+    ----------
+    Y : np.array(2d)
+        The design, encoded and normalized, starting with the prior.
+    params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
+        The simulation parameters, with the prior.
+
+    Returns
+    -------
+    costs : list(tuple(np.array(1d), float, np.array(1d)))
+        Per budget, resource by resource: the cost of every run, the budget
+        and the indices of all runs.
+
+    Attributes
+    ----------
+    budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints>`
+        The constraints the cost function was created from.
+    """
+
+    def __init__(self, budget_constraints: BudgetConstraints) -> None:
+        bc = budget_constraints
+        self.__name__ = "budget_cost"
+        self.budget_constraints = bc
+        n_resources = bc.budgets.shape[0]
+
+        # pyoptex's decorator decodes the design before the walk sees it (only categorical factors need it)
+        self._fn = cost_fn(
+            self._decoded_cost,
+            denormalize=False,
+            decoded=any(f.is_categorical for f in bc.factors),
+            contains_params=True,
+            dataframe=False,
+        )
+
+        # The columns: the factors and the implied mixture component, and whether a component uses them
+        self._columns = [str(f.name) for f in bc.factors] + ([str(bc.mixture_rest.name)] if bc.mixture_rest else [])
+        used = np.zeros(len(self._columns), dtype=np.bool_)
+        used[bc.non_zero_costs[bc.non_zero_costs >= 0]] = True
+        mixture_cols = np.array([i for i, f in enumerate(bc.factors) if f.is_mixture], dtype=np.int64)
+        self._column_args = (mixture_cols, bc.cost_indices, bc.n_levels, used)
+
+        # Per category, the arrays of its components
+        self._category_args = tuple(_category_arrays(bc, c) for c in range(len(CATEGORIES)))
+
+        # The cheapest shutdown of each resource, and per resource the tuple of each partition:
+        # partitions that share a carried-over budget share a tuple
+        is_shutdown = bc.component_categories == CATEGORIES.index("shutdown")
+        min_shutdown = np.array(
+            [np.sum(bc.component_min_costs[is_shutdown & (bc.component_resources == r)]) for r in range(n_resources)]
+        )
+        own = ~np.isnan(bc.budgets)
+        tuple_of = (np.cumsum(own.ravel()) - 1).reshape(own.shape).astype(np.int64)
+        self._budget_args = (bc.budgets, min_shutdown, tuple_of, bc.budgets[own])
+        self._tuple_budgets = [float(b) for b in bc.budgets[own]]
+
+        # To decode a design for the costmap, as pyoptex's decorator does
+        self._effect_types = np.array([1 if f.is_continuous else len(f.levels) for f in bc.factors], dtype=np.int64)
+        self._coords = [f.coords_ for f in bc.factors]
+
+        # Where the walk starts after the prior, the same for every design: set on the first call, from
+        # the prior in the parameters (kept to see whether a later call has another one). Until then,
+        # the whole design is new runs
+        self._last_Y: np.ndarray | None = None
+        self._last_results: tuple = ()
+        self._prior_source: np.ndarray | None = None
+        self._factors_source: list | None = None
+        self._set_prior(np.zeros((0, 0)))
+
+    def _set_prior(self, prior: np.ndarray) -> None:
+        """
+        Walk the prior, encoded as in the parameters, and keep where the new runs start.
+        """
+        bc = self.budget_constraints
+        n_resources, n_partitions = bc.budgets.shape
+        self._last_Y = None
+        self._nprior = 0
+        self._prior_args: tuple = (
+            0,
+            0,
+            np.zeros(n_resources),
+            np.zeros((n_resources, len(CATEGORIES), 0)),
+            np.zeros(0, dtype=np.int64),
+            np.zeros((0, len(bc.factors))),
+        )
+        if len(prior) > 0:
+            Yprior = decode_design(prior, self._effect_types, coords=self._coords)
+            self._nprior = len(Yprior)
+            _, charged, partitions, left_after = self._evaluate(Yprior)
+            last = int(partitions[-1])
+
+            if last < n_partitions - 1:
+                # Every partition of the prior is closed: its costs are final, and the new runs
+                # start in the next partition
+                start_run = self._nprior
+                start_partition = last + 1
+                left = left_after[:, last]
+            else:
+                # The last partition takes all remaining runs: walk it again with the new runs
+                start_run = int(np.flatnonzero(partitions == last)[0])
+                start_partition = last
+                left = left_after[:, last - 1] if last > 0 else np.zeros(n_resources)
+                # With a single partition that is the rule, not a likely mistake
+                if n_partitions > 1:
+                    budget_left = ", ".join(
+                        f"{name} {b:g}" for name, b in zip(bc.resource_names, left_after[:, last], strict=True)
+                    )
+                    warnings.warn(
+                        f"The prior given to create_parameters reaches the last partition of the budget, so the "
+                        f"new runs all go to that partition, which has left: {budget_left}",
+                        stacklevel=2,
+                    )
+
+            self._prior_args = (
+                start_run,
+                start_partition,
+                np.ascontiguousarray(left),
+                np.ascontiguousarray(charged[:, :, :start_run]),
+                np.ascontiguousarray(partitions[:start_run]),
+                np.ascontiguousarray(Yprior, dtype=np.float64),
+            )
+            self._last_Y = None  # The prior alone was evaluated without the state above
+
+    def _evaluate(self, Y: np.ndarray) -> tuple:
+        """
+        The costs of the decoded design, what every run is charged per category, the partition
+        of every run, and what is left at the end of every partition. The most recent result is
+        kept, so that the costmap of a design that was just costed costs nothing.
+        """
+        # A copy in C order: numba would compile again for another layout, and the copy keeps the cache
+        # independent of the caller's array, which CODEX changes in place
+        Y = np.array(Y, dtype=np.float64, order="C")
+        if self._last_Y is not None and self._last_Y.shape == Y.shape and np.array_equal(self._last_Y, Y):
+            return self._last_results
+        if len(Y) < self._nprior:
+            raise ValueError(f"The design must start with the {self._nprior} runs of the prior, but has {len(Y)} runs")
+
+        startup, transition, execution, shutdown = self._category_args
+        cc, runs, charged, partitions, left_after, bad_run, bad_col, bad_prior = _cost(
+            Y, self._column_args, startup, transition, execution, shutdown, self._budget_args, self._prior_args
+        )
+
+        # The prior's charges and partitions are kept, so the design must start with it
+        if bad_prior >= 0:
+            raise ValueError(
+                f"Run {bad_prior} of the design differs from run {bad_prior} of the prior: the design must "
+                f"start with the prior given to create_parameters"
+            )
+
+        # A factor with costs only takes its levels
+        if bad_run >= 0:
+            bc = self.budget_constraints
+            if bad_col < Y.shape[1]:
+                value = bc.factors[bad_col].denormalize(Y[bad_run, bad_col])
+            else:
+                value = 1 - Y[bad_run, self._column_args[0]].sum()
+            raise ValueError(
+                f"Run {bad_run}{' (of the prior)' if bad_run < self._nprior else ''} has the value "
+                f"{value:g} for {self._columns[bad_col]!r}, which is not one of its levels: a factor with costs "
+                f"only takes its levels; give it one of them, or add that value as a level with its costs"
+            )
+
+        # One tuple per budget given; kept for the next call, so nobody may change them
+        cc.setflags(write=False)
+        runs.setflags(write=False)
+        costs = [(cc[i], budget, runs) for i, budget in enumerate(self._tuple_budgets)]
+        self._last_Y, self._last_results = Y, (costs, charged, partitions, left_after)
+        return self._last_results
+
+    def __getstate__(self) -> dict:
+        # The cache stays behind: a pickle gives its read-only arrays back writable, so the first call in the other
+        # process builds them again. Where the walk starts after the prior is kept
+        state = self.__dict__.copy()
+        state["_last_Y"], state["_last_results"] = None, ()
+        return state
+
+    def __call__(self, Y: np.ndarray, params) -> list[tuple[np.ndarray, float, np.ndarray]]:
+        costs: list[tuple[np.ndarray, float, np.ndarray]] = self._fn(Y, params)
+        return costs
+
+    def _decoded_cost(self, Y: np.ndarray, params) -> list[tuple[np.ndarray, float, np.ndarray]]:
+        """
+        The costs of the decoded design.
+
+        Parameters
+        ----------
+        Y : np.array(2d)
+            The design, decoded and normalized, starting with the prior.
+        params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
+            The simulation parameters. Their factors are checked on the first call and
+            again when they hold other factors; the prior is taken from them on the first
+            call, and again when they hold another prior.
+
+        Returns
+        -------
+        costs : list(tuple(np.array(1d), float, np.array(1d)))
+            Per budget, resource by resource: the cost of every run, the budget
+            and the indices of all runs.
+        """
+        # The factors are checked on the first call and again for other factors; the prior is read on the
+        # first call and again for another one. An identity test each, so a call with the same parameters
+        # costs nothing extra
+        factors, prior = params.factors, params.prior
+        if factors is not self._factors_source:
+            self._check_factors(factors)
+            self._factors_source = factors
+        if prior is not self._prior_source:
+            source = self._prior_source
+            if source is None or source.shape != prior.shape or not np.array_equal(source, prior):
+                # A prior that cannot be walked changes nothing
+                state = self._nprior, self._prior_args, self._last_Y, self._last_results
+                try:
+                    self._set_prior(prior)
+                except BaseException:
+                    self._nprior, self._prior_args, self._last_Y, self._last_results = state
+                    raise
+            self._prior_source = prior
+        return list(self._evaluate(Y)[0])
+
+    def _check_factors(self, factors) -> None:
+        """
+        The factors given to create_parameters must be those the constraints were built for:
+        the same number, in the same order, with the same name, type, range, levels and coordinates
+        (everything the costs depend on; not the ratio or grouping). The type is compared by kind,
+        as pyoptex reads it: 'cont' and 'continuous' are the same.
+        """
+
+        def kind(f):
+            return "mixture" if f.is_mixture else "continuous" if f.is_continuous else "categorical"
+
+        ours = self.budget_constraints.factors
+        for i, (theirs, mine) in enumerate(zip(factors, ours, strict=False)):
+            for field in ("name", "type", "min", "max", "levels", "coords_"):
+                if field == "type":
+                    a, b = kind(theirs), kind(mine)
+                else:
+                    a, b = getattr(theirs, field), getattr(mine, field)
+                if (a is None) != (b is None) or (a is not None and not np.array_equal(np.asarray(a), np.asarray(b))):
+                    raise ValueError(
+                        f"The factors given to create_parameters differ from those of the budget constraints: "
+                        f"factor {i} ({str(mine.name)!r}) has {field.rstrip('_')} {a!r} in the parameters and "
+                        f"{b!r} in the budget constraints"
+                    )
+        if len(factors) != len(ours):
+            i = min(len(factors), len(ours))
+            which = (
+                f"factor {i} ({str(ours[i].name)!r}) of the budget constraints is not in the parameters"
+                if len(factors) < len(ours)
+                else f"factor {i} ({str(factors[i].name)!r}) of the parameters is not in the budget constraints"
+            )
+            raise ValueError(
+                f"The factors given to create_parameters differ from those of the budget constraints: {which}"
+            )
+
+    def costmap(self, Y: np.ndarray) -> Costmap:
+        """
+        The costmap of a design: the partition of every run, and what it is
+        charged per resource and category.
+
+        Parameters
+        ----------
+        Y : np.array(2d)
+            The design, encoded and normalized as pyoptex holds it,
+            starting with the prior. Before the first call of the cost
+            function, the whole design counts as new runs. The costs always
+            follow the prior in the parameters. The costmap gets no parameters
+            and uses the prior of the last call: after using other parameters,
+            call the cost function with the design and its own parameters
+            first.
+
+        Returns
+        -------
+        costmap : :py:class:`Costmap <pyoptex.doe.cost_optimal.costmap.Costmap>`
+            The costmap.
+        """
+        # The decoded design, as the cost function receives it
+        Y = decode_design(Y, self._effect_types, coords=self._coords)
+        _, charged, partitions, _ = self._evaluate(Y)
+        return Costmap(partitions.copy(), charged.copy(), self.budget_constraints.resource_names)
+
+
+def budget_cost(budget_constraints: BudgetConstraints) -> BudgetCost:
+    """
+    Create the cost function of the cost function framework from a description
+    of resources, budgets and cost components.
+
+    The budget of every resource can be split into partitions (days, batches of
+    material) that are walked in run order. Each partition starts with the
+    startup cost of its first run; every later run in it costs its transition
+    from the previous run; every run costs its execution; and the partition ends
+    on the latest run for which the costs so far plus that run's shutdown cost
+    fit the budget of every resource. The last partition takes all remaining
+    runs, so a design that does not fit is over its budget there.
+
+    A prior is given to
+    :py:func:`create_parameters <pyoptex.doe.cost_optimal.codex.create_parameters>`,
+    and the cost function takes it from the parameters on its first call. The
+    walk places the prior's runs from the budgets, and every partition of the
+    prior is closed: the new runs start in the partition after the prior's last
+    one, unless that is the last partition, which they continue. A carried-over
+    budget continues with what the prior left.
+
+    Unlike the native cost functions, this function does not take the factors:
+    they are part of the budget constraints.
+
+    Parameters
+    ----------
+    budget_constraints : :py:class:`BudgetConstraints <pyoptex.doe.cost_optimal.partition.resources.BudgetConstraints>`
+        The resources, budgets and cost components.
+
+    Returns
+    -------
+    cost_fn : :py:class:`BudgetCost <pyoptex.doe.cost_optimal.cost.BudgetCost>`
+        The cost function, func(Y, params). It returns one tuple per budget given,
+        resource by resource: one per partition with a budget of its own, and one
+        for all partitions that share a carried-over budget. It also has a method
+        `costmap(Y)`, and the attribute `budget_constraints`. Before its first
+        call, the costmap treats the whole design as new runs.
+    """
+    return BudgetCost(budget_constraints)

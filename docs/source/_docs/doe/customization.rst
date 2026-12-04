@@ -306,10 +306,17 @@ whereas splitting them creates a development advantage.
 Subcosts
 ^^^^^^^^
 
-Note that the number of resource constraints can vary with the design. There is no 
+Note that the number of resource constraints can vary with the design. There is no
 limit on the number of resource constraints. It also does not have to apply to the
 entire experiment. Using the third element in the tuple, the user can specify
 to which runs the constraint applies.
+
+Without writing a cost function
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+For budgets split into days or batches, startup and shutdown costs, costs that depend
+on the levels, and several resources at once, the :ref:`cust_cost_framework` builds the
+cost function from a description of the resources and their cost components.
 
 .. _cust_constraints:
 
