@@ -238,6 +238,31 @@ class BudgetConstraints:
                     comp_tables[j] = table
             tables.append(comp_tables)
 
+        # The walk takes the first level within 1e-9 in coded units, so the costs cannot tell such levels apart: a
+        # factor with costs must not have them, nor the mixture factors when the implied component has costs
+        costed = {j for comp_tables in tables for j, t in comp_tables.items() if np.any(t != 0)}
+        for j in range(len(columns)):
+            reason = "its costs cannot tell them apart"
+            if j not in costed:
+                if not (rest in costed and columns[j].is_mixture):
+                    continue
+                reason = f"the values they leave mixture_rest {names[rest]!r} cannot be told apart"
+            if j == rest:
+                coords = np.asarray(values[j], dtype=np.float64)
+            elif columns[j].is_continuous:
+                coords = np.asarray(columns[j].coords_, dtype=np.float64)[:, 0]
+            else:
+                continue
+            order = np.argsort(coords, kind="stable")
+            close = np.flatnonzero(np.diff(coords[order]) < 1e-9)
+            if len(close) > 0:
+                levels = sorted({int(order[k]) for c in close for k in (c, c + 1)})
+                problems.append(
+                    f"{'mixture factor' if columns[j].is_mixture and j != rest else 'factor'} {names[j]!r}: the levels "
+                    f"{', '.join(f'{values[j][k]:g}' for k in levels)} are within 1e-9 of each other in coded units, "
+                    f"so {reason}"
+                )
+
         # Base cost plus the smallest possible factor part must not be negative, up to the rounding of that sum
         self.component_min_costs = np.zeros(len(components))
         for i, ((r, comp), comp_tables) in enumerate(zip(components, tables, strict=True)):
