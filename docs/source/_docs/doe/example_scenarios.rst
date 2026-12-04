@@ -573,7 +573,7 @@ plus its duration. Next to time, the experiment has a single budget of money: a 
 costs 150 EUR, and every run costs its gas. Two runs of a pilot day, a short day of five hours,
 are already done: they are the prior. The pilot day is the first partition of the time budget, with
 the 300 minutes it really had, so that the walk puts the two runs on it; the new runs start on the
-next day, as they always do after a prior.
+next day.
 
 The :ref:`cust_cost_framework` describes this without writing a cost function: one resource
 per budget, and one cost component per thing that costs time or money.
