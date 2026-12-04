@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils import Factor
-from .cost_tables import cost_table, is_finite_number, level_values, read_workbook
+from .cost_tables import _same_label, _scale, cost_table, is_finite_number, level_values, read_workbook
 
 CATEGORIES = ("startup", "transition", "execution", "shutdown")
 AGGREGATIONS = {"sequential": 1, "parallel": 2}
@@ -238,8 +238,9 @@ class BudgetConstraints:
                     comp_tables[j] = table
             tables.append(comp_tables)
 
-        # The walk takes the first level within 1e-9 in coded units, so the costs cannot tell such levels apart: a
-        # factor with costs must not have them, nor the mixture factors when the implied component has costs
+        # The walk takes the first level within 1e-9 in coded units, and from_dict matches labels within 1e-9 of the
+        # factor's largest level in real units, so the costs cannot tell such levels apart: a factor with costs must
+        # not have them, nor the mixture factors when the implied component has costs
         costed = {j for comp_tables in tables for j, t in comp_tables.items() if np.any(t != 0)}
         for j in range(len(columns)):
             reason = "its costs cannot tell them apart"
@@ -253,14 +254,21 @@ class BudgetConstraints:
                 coords = np.asarray(columns[j].coords_, dtype=np.float64)[:, 0]
             else:
                 continue
-            order = np.argsort(coords, kind="stable")
-            close = np.flatnonzero(np.diff(coords[order]) < 1e-9)
-            if len(close) > 0:
-                levels = sorted({int(order[k]) for c in close for k in (c, c + 1)})
+            scale = _scale(values[j])
+            by_coord = np.argsort(coords, kind="stable")
+            by_value = np.argsort(np.asarray(values[j], dtype=np.float64), kind="stable")
+            pairs = [(a, b) for a, b in zip(by_coord[:-1], by_coord[1:], strict=True) if coords[b] - coords[a] < 1e-9]
+            pairs += [
+                (a, b)
+                for a, b in zip(by_value[:-1], by_value[1:], strict=True)
+                if _same_label(values[j][a], values[j][b], scale)
+            ]
+            if len(pairs) > 0:
+                levels = sorted({int(k) for pair in pairs for k in pair})
                 problems.append(
                     f"{'mixture factor' if columns[j].is_mixture and j != rest else 'factor'} {names[j]!r}: the levels "
-                    f"{', '.join(f'{values[j][k]:g}' for k in levels)} are within 1e-9 of each other in coded units, "
-                    f"so {reason}"
+                    f"{', '.join(f'{values[j][k]:g}' for k in levels)} are within rounding of each other (1e-9 in "
+                    f"coded units, or 1e-9 of the factor's largest level as labels), so {reason}"
                 )
 
         # Base cost plus the smallest possible factor part must not be negative, up to the rounding of that sum

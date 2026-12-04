@@ -482,20 +482,25 @@ def test_only_levels_are_costed():
     )
     assert bc.mixture_rest.levels == sixths
 
-    # Levels within 1e-9 of each other in coded units would get the same costs: a factor with costs must not have
-    # them, nor the mixture factors when the implied component has costs. Without costs they are allowed
+    # Levels within 1e-9 of each other in coded units, or the same label within rounding, would get the same costs: a
+    # factor with costs must not have them, nor the mixture factors when the implied component has costs. Without
+    # costs they are allowed
     close = [Factor("C", type="continuous", min=-1, max=1, levels=[0, 5e-10, 1])]
     components = [CostComponent("c", "execution", 0, "sequential", {"C": [2, 7, 9]})]
-    with pytest.raises(ValueError, match=re.escape("factor 'C': the levels 0, 5e-10 are within 1e-9 of each other")):
+    with pytest.raises(ValueError, match=re.escape("factor 'C': the levels 0, 5e-10 are within rounding")):
         BudgetConstraints([Resource("r", 10, components)], close)
     BudgetConstraints([Resource("r", 10, [CostComponent("c", "execution", 1)])], close)
+    wide = [Factor("W", type="continuous", min=0, max=1000, levels=[0, 8e-7, 1000])]
+    components = [CostComponent("c", "execution", 0, "sequential", {"W": [2, 7, 9]})]
+    with pytest.raises(ValueError, match=re.escape("factor 'W': the levels 0, 8e-07 are within rounding")):
+        BudgetConstraints([Resource("r", 10, components)], wide)
     tiny = [Factor(name, type="mixture", levels=[0, 7.5e-10, 1]) for name in ("M1", "M2")]
     components = [CostComponent("c", "execution", 0, "sequential", {"M3": 1})]
     rest = Factor("M3", type="mixture", levels=[0, 1])
     with pytest.raises(ValueError) as e:
         BudgetConstraints([Resource("r", 10, components)], tiny, mixture_rest=rest)
     for name in ("M1", "M2"):
-        assert f"mixture factor '{name}': the levels 0, 7.5e-10 are within 1e-9" in str(e.value), str(e.value)
+        assert f"mixture factor '{name}': the levels 0, 7.5e-10 are within rounding" in str(e.value), str(e.value)
 
 
 #######################################################################
