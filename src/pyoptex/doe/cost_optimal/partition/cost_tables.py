@@ -215,8 +215,12 @@ def read_workbook(path: str | os.PathLike) -> tuple[dict[str, dict[str, pd.Serie
 
     tables: dict[str, dict[str, pd.Series | pd.DataFrame]] = {}
     problems = []
-    # The cells as stored: text stays text ('1.10', 'None'), and only empty cells are empty
-    read = pd.read_excel(path, sheet_name=None, header=None, index_col=None, dtype=object, na_filter=False)
+    # The cells as stored: text stays text ('1.10', 'None'), and only empty cells are empty. A file that is not a
+    # workbook is one more problem, so that the others are still reported
+    try:
+        read = pd.read_excel(path, sheet_name=None, header=None, index_col=None, dtype=object, na_filter=False)
+    except Exception as e:
+        return {}, [f"the workbook {path} cannot be read: {type(e).__name__}: {e}"]
     for sheet, df in read.items():
         cells = df.to_numpy(dtype=object)
         where = f"sheet {sheet!r} of {path}"

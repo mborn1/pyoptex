@@ -766,6 +766,7 @@ def test_problems_reported_together(tmp_path):
         ws.append(row)
     wb.save(tmp_path / "money.xlsx")
     sheet_a = "sheet 'A' of " + str(tmp_path / "money.xlsx")
+    (tmp_path / "text.xlsx").write_text("not a workbook")
 
     resources = [
         Resource(
@@ -799,6 +800,7 @@ def test_problems_reported_together(tmp_path):
             ],
         ),
         Resource("material", budget=[None, 0, None], workbook=tmp_path / "missing.xlsx", components=[]),
+        Resource("paper", budget=10, workbook=tmp_path / "text.xlsx", components=[]),
         Resource("energy", budget=[], components=[]),
     ]
     with pytest.raises(ValueError) as e:
@@ -816,6 +818,7 @@ def test_problems_reported_together(tmp_path):
         "the budget of partition 1 must be a positive number, but is 0",
         "resource 'energy': has no budgets",
         "the workbook " + str(tmp_path / "missing.xlsx") + " does not exist",
+        "resource 'paper': the workbook " + str(tmp_path / "text.xlsx") + " cannot be read",
         "the sheet 'Z' of " + str(tmp_path / "time.xlsx") + " is not a factor",
         "encountered 'heatng' on sheet 'T' of "
         + str(tmp_path / "time.xlsx")
