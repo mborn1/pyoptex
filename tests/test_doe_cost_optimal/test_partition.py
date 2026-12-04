@@ -812,10 +812,15 @@ def test_problems_reported_together(tmp_path):
         assert problem in message, f"{problem!r} not in\n{message}"
     assert message.startswith(f"The budget constraints have {len(expected)} problem(s)"), message
 
-    # A base cost that cancels the factor part up to rounding is not negative: here about -1e-12, within the tolerance
+    # A base cost that cancels the factor part up to rounding is not negative: here -1.1e-16, within the tolerance
     two_levels = [Factor("F0", type="categorical", levels=["x", "y"])]
-    component = CostComponent("c", "execution", -1.0, "parallel", {"F0": [1 - 1e-12, 2]})
-    assert -2e-12 < BudgetConstraints([Resource("r", 1, [component])], two_levels).component_min_costs[0] < 0
+    component = CostComponent("c", "execution", -1.0, "parallel", {"F0": [1 - 2**-53, 2]})
+    assert BudgetConstraints([Resource("r", 1, [component])], two_levels).component_min_costs[0] == -(2**-53)
+
+    # A large base cost does not hide a negative cost per run in its rounding
+    component = CostComponent("c", "execution", -1e9, "parallel", {"F0": [1e9 + 2, 1e9 - 0.5]})
+    with pytest.raises(ValueError, match=re.escape("the base cost plus the smallest possible factor part is -0.5,")):
+        BudgetConstraints([Resource("r", 1, [component])], two_levels)
 
     # Nothing decides where a partition starts if every resource carries its budget over
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
