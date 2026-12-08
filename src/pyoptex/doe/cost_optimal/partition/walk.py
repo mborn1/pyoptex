@@ -90,7 +90,9 @@ def _compute_single_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
                 else:
                     sum_over_cst += base_cost[rsc, cst]
 
-            res_final[rsc, run] = sum_over_cst
+            # Never below 0: the sum of a base cost and factor costs that cancel can round below it, and totals that
+            # went down would stop the walk early
+            res_final[rsc, run] = max(0.0, sum_over_cst)
 
     return res_final
 
@@ -137,7 +139,9 @@ def _compute_change_run(index_matrix, base_cost, cost_matrix, cost_agg_mode, non
                 else:
                     sum_over_cst += base_cost[rsc, cst]
 
-            res_final[rsc, run] = sum_over_cst
+            # Never below 0: the sum of a base cost and factor costs that cancel can round below it, and totals that
+            # went down would stop the walk early
+            res_final[rsc, run] = max(0.0, sum_over_cst)
 
     return res_final
 

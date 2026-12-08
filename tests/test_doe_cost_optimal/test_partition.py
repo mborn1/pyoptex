@@ -55,6 +55,8 @@ def reference(problem, levels, nprior):
                     parts = [t[levels[i, c]] for c, t in tables.items()]
                 part = sum(parts) if aggregation == "sequential" else max(parts, default=0) if aggregation else 0
                 per[r, CATEGORIES.index(category), i] += base + part
+    # As the cost function, a run's cost per resource and category is never below 0
+    per = np.maximum(per, 0.0)
 
     charged = np.zeros((n_res, 4, n))
     partition = np.full(n, -1)
@@ -840,15 +842,17 @@ def test_problems_reported_together(tmp_path):
         assert problem in message, f"{problem!r} not in\n{message}"
     assert message.startswith(f"The budget constraints have {len(expected)} problem(s)"), message
 
-    # A base cost that cancels the factor part up to rounding is not negative: here -1.1e-16, within the tolerance
-    two_levels = [Factor("F0", type="categorical", levels=["x", "y"])]
-    component = CostComponent("c", "execution", -1.0, "parallel", {"F0": [1 - 2**-53, 2]})
-    assert BudgetConstraints([Resource("r", 1, [component])], two_levels).component_min_costs[0] == -(2**-53)
+    # A base cost that cancels the factor part exactly is not negative, though a plain sum can round below 0
+    eight = [Factor(f"F{i}", type="categorical", levels=["x", "y"]) for i in range(8)]
+    component = CostComponent("c", "execution", -0.8, "sequential", {f"F{i}": 0.1 for i in range(8)})
+    assert BudgetConstraints([Resource("r", 1, [component])], eight).component_min_costs[0] == 0
 
     # A large base cost does not hide a negative cost per run in its rounding
-    component = CostComponent("c", "execution", -1e9, "parallel", {"F0": [1e9 + 2, 1e9 - 0.5]})
-    with pytest.raises(ValueError, match=re.escape("the base cost plus the smallest possible factor part is -0.5,")):
-        BudgetConstraints([Resource("r", 1, [component])], two_levels)
+    two_levels = [Factor("F0", type="categorical", levels=["x", "y"])]
+    for base, costs, negative in ((-1e9, [1e9 + 2, 1e9 - 0.5], "-0.5"), (-(2.0**53), [2.0**53 + 8, 2.0**53 - 1], "-1")):
+        component = CostComponent("c", "execution", base, "parallel", {"F0": costs})
+        with pytest.raises(ValueError, match=re.escape(f"smallest possible factor part is {negative},")):
+            BudgetConstraints([Resource("r", 1, [component])], two_levels)
 
     # Nothing decides where a partition starts if every resource carries its budget over
     resources = [Resource("time", budget=[60, None]), Resource("money", budget=100)]
