@@ -109,12 +109,16 @@ Start by importing the necessary modules
 >>> import time
 >>> 
 >>> # PyOptEx imports
->>> from pyoptex._seed import set_seed
+>>> from pyoptex import set_seed
 >>> from pyoptex.utils.model import partial_rsm_names, model2Y2X
 >>> from pyoptex.doe.fixed_structure import (
 >>>     Factor, create_fixed_structure_design, create_parameters, default_fn
 >>> )
 >>> from pyoptex.doe.fixed_structure.metric import Dopt
+
+Setting the seed makes the generation reproducible: the same seed gives the same design on the same platform.
+
+>>> set_seed(42)
 
 We define the number of runs
 
@@ -148,6 +152,9 @@ three two-factor interactions, and two quadratic effects of the factors
 B and C. The first command creates a matrix representation of the model,
 the second converts this matrix representation to a callable function,
 which transforms a design matrix (Y) to a model matrix (X).
+In the matrix representation, each row is a term and each column holds the power
+of a factor in that term. Powers above 2 work for continuous factors, but a cubic term
+needs at least four levels: with -1, 0 and 1, the cube equals the linear term.
 
 >>> model = partial_rsm_names({
 >>>     'A': 'tfi',
@@ -177,7 +184,7 @@ code snippet.
 >>> n_tries = 10
 >>> 
 >>> # Create the set of operators
->>> fn = default_fn(metric, Y2X)
+>>> fn = default_fn(factors, metric, Y2X)
 >>> params = create_parameters(factors, fn, nruns)
 >>> 
 >>> # Create design
@@ -241,7 +248,7 @@ we require the imports again.
 >>> import numpy as np
 >>> 
 >>> # PyOptEx imports
->>> from pyoptex._seed import set_seed
+>>> from pyoptex import set_seed
 >>> from pyoptex.utils.model import partial_rsm_names, model2Y2X
 >>> from pyoptex.doe.fixed_structure import Factor
 >>> from pyoptex.doe.fixed_structure.splitk_plot import (
@@ -273,8 +280,16 @@ We specify the factors with the stratum they are in.
 >>>     Factor('C', etc, type='continuous', min=2, max=5),
 >>> ]
 
-And like in :ref:`qc_first_design`, we define the optimization metric
-as D-optimality
+And like in :ref:`qc_first_design`, we define the model
+
+>>> model = partial_rsm_names({
+>>>     'A': 'tfi',
+>>>     'B': 'quad',
+>>>     'C': 'quad',
+>>> })
+>>> Y2X = model2Y2X(model, factors)
+
+and the optimization metric as D-optimality
 
 >>> metric = Dopt()
 
@@ -284,7 +299,7 @@ Finally, we generate the split-plot design.
 >>> n_tries = 10
 >>> 
 >>> # Create the set of operators
->>> fn = default_fn(metric, Y2X)
+>>> fn = default_fn(factors, metric, Y2X)
 >>> params = create_parameters(factors, fn)
 >>> 
 >>> # Create design
@@ -330,7 +345,7 @@ Like all previous examples, we start with the imports
 >>> import numpy as np
 >>> 
 >>> # PyOptEx imports
->>> from pyoptex._seed import set_seed
+>>> from pyoptex import set_seed
 >>> from pyoptex.utils.model import partial_rsm_names, model2Y2X
 >>> from pyoptex.doe.fixed_structure import (
 >>>     Factor, RandomEffect, create_fixed_structure_design, 
@@ -375,7 +390,7 @@ Finally, we compute the design
 >>> n_tries = 10
 >>> 
 >>> # Create the set of operators
->>> fn = default_fn(metric, Y2X)
+>>> fn = default_fn(factors, metric, Y2X)
 >>> params = create_parameters(factors, fn, nruns)
 >>> 
 >>> # Create design
@@ -510,7 +525,7 @@ First, start with the necessary imports
 >>> import os
 >>> 
 >>> # PyOptEx imports
->>> from pyoptex._seed import set_seed
+>>> from pyoptex import set_seed
 >>> from pyoptex.utils.model import partial_rsm_names, model2Y2X
 >>> from pyoptex.doe.cost_optimal import Factor
 >>> from pyoptex.doe.cost_optimal.metric import Iopt
@@ -590,7 +605,7 @@ Finally, we can generate the design
 >>> # Simulation parameters
 >>> nsims = 10
 >>> nreps = 1
->>> fn = default_fn(nsims, cost_fn, metric, Y2X)
+>>> fn = default_fn(nsims, factors, cost_fn, metric, Y2X)
 >>> params = create_parameters(factors, fn)
 >>> 
 >>> # Create design
@@ -669,6 +684,7 @@ For a fixed structure design
 >>>     plot_estimation_variance_matrix, estimation_variance,
 >>>     power, plot_prediction_variance
 >>> )
+>>> from pyoptex.doe.fixed_structure.metric import Dopt, Iopt, Aopt
 
 For a cost-optimal design (generalized staggered-level design) 
 
@@ -677,6 +693,7 @@ For a cost-optimal design (generalized staggered-level design)
 >>>     plot_estimation_variance_matrix, estimation_variance,
 >>>     power, plot_prediction_variance
 >>> )
+>>> from pyoptex.doe.cost_optimal.metric import Dopt, Iopt, Aopt
 
 Once imported, we can evaluate the design. The first command prints the metric value
 for the different provided metrics to the console. The second command
@@ -733,6 +750,50 @@ fixing that factor can be used to show where the jump comes from.
 >>> # the cost-optimal design (factors A, E, F, G)
 >>> plot_design_space(Y, params, 'E', 'F').show()
 >>> plot_prediction_variance(Y, params, 'E', 'F', fixed={'A': 'L1'}).show()
+
+Evaluating a design made elsewhere
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A design with any grouping can be evaluated, such as a textbook or published design,
+or one read from a file. Use the fixed structure
+:py:func:`create_parameters <pyoptex.doe.fixed_structure.wrapper.create_parameters>`
+with one :py:class:`RandomEffect(Z, ratio) <pyoptex.doe.fixed_structure.utils.RandomEffect>`
+per stratum, with `Z` the group number of each run. Give the factors that are changed
+together the same `RandomEffect` object, so that they share one random effect.
+`evaluate_metrics` and `estimation_variance_matrix` then work as for a generated design,
+so designs from anywhere can be compared with the same variance ratios.
+
+For example, a small unbalanced split-plot design of 12 runs, in whole plots of
+3, 2, 4 and 3 runs. The whole-plot factors W and V are changed together, and S is the
+subplot factor. For a design from a file, `Z` is its whole-plot column.
+
+>>> import numpy as np
+>>> import pandas as pd
+>>> from pyoptex.utils.model import partial_rsm_names, model2Y2X
+>>> from pyoptex.doe.fixed_structure import (
+>>>     Factor, RandomEffect, create_parameters, default_fn
+>>> )
+>>> from pyoptex.doe.fixed_structure.metric import Dopt, Iopt
+>>> from pyoptex.doe.fixed_structure.evaluate import (
+>>>     evaluate_metrics, estimation_variance_matrix
+>>> )
+>>>
+>>> sizes = [3, 2, 4, 3]
+>>> Y = pd.DataFrame({
+>>>     'W': np.repeat([-1, 1, -1, 1], sizes),
+>>>     'V': np.repeat([-1, -1, 1, 1], sizes),
+>>>     'S': [-1, 0, 1, -1, 1, -1, 0, 0, 1, -1, 0, 1],
+>>> })
+>>> re = RandomEffect(np.repeat(np.arange(len(sizes)), sizes), ratio=1)
+>>> factors = [Factor('W', re), Factor('V', re), Factor('S')]
+>>> model = partial_rsm_names({'W': 'lin', 'V': 'lin', 'S': 'quad'})
+>>> Y2X = model2Y2X(model, factors)
+>>> params = create_parameters(factors, default_fn(factors, Dopt(), Y2X), len(Y))
+>>> print(evaluate_metrics(Y, params, [Dopt(), Iopt()]))
+>>> print(estimation_variance_matrix(Y, params))
+
+The evaluation in :py:mod:`cost_optimal <pyoptex.doe.cost_optimal.evaluate>` gives every
+grouped factor its own setups; for factors that are always changed together, use this route.
 
 .. _qc_parallel:
 

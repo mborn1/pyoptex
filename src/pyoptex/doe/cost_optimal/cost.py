@@ -372,7 +372,7 @@ def scaled_parallel_worker_cost(transition_costs, factors, max_cost, execution_c
         positive transition (-1 to +1), as second element the base cost
         of any negative transition (+1 to -1), as third element the
         additional cost to positively scale between min (-1) and max (+1),
-        and as third element the additional cost to negatively scale between
+        and as fourth element the additional cost to negatively scale between
         max (+1) and min (-1).
         Categorical factors should have only a float indicating the base cost
         of any transition.
@@ -475,7 +475,7 @@ def scaled_single_worker_cost(transition_costs, factors, max_cost, execution_cos
         positive transition (-1 to +1), as second element the base cost
         of any negative transition (+1 to -1), as third element the
         additional cost to positively scale between min (-1) and max (+1),
-        and as third element the additional cost to negatively scale between
+        and as fourth element the additional cost to negatively scale between
         max (+1) and min (-1).
         Categorical factors should have only a float indicating the base cost
         of any transition.
@@ -551,7 +551,7 @@ def scaled_single_worker_cost(transition_costs, factors, max_cost, execution_cos
                         # Categorical base cost
                         cc_[j] = base_costs[j][0]
 
-            # Take the maximum as most-hard-to-change
+            # Take the sum, as a single worker makes every transition
             cc[i] = np.sum(cc_) + execution_cost
 
         # Return the costs

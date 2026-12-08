@@ -77,7 +77,10 @@ def partial_rsm_names(effects):
     Returns
     -------
     model : pd.DataFrame
-        A dataframe with the regression model, in the same order as effects.
+        A dataframe with the regression model. The columns follow the order of
+        effects. The rows (terms) are the intercept, the main effects, the two-factor
+        interactions and the quadratic effects; within each, the quad factors come
+        first, then the tfi factors, then the lin factors.
     """
     # Sort the effects
     sorted_effects = sorted(effects.items(), key=lambda x: {"lin": 3, "tfi": 2, "quad": 1}[x[1]])
@@ -221,7 +224,7 @@ def mixture_scheffe_model(mixture_effects, process_effects=dict(), cross_order=N
     Therefore, the `mixture_effects` parameter should include all but one
     mixture components as the first element, and the degree as the second element.
     For example, a mixture with three components is specified by two
-    factors A and B. The degree specifies wether to only include all main effects,
+    factors A and B. The degree specifies whether to only include all main effects,
     or also interactions between the components.
 
     Examples:
@@ -374,7 +377,7 @@ def mixtureY2X(factors, mixture_effects, process_effects=dict(), cross_order=Non
     Therefore, the `mixture_effects` parameter should include all but one
     mixture components as the first element, and the degree as the second element.
     For example, a mixture with three components is specified by two
-    factors A and B. The degree specifies wether to only include all main effects,
+    factors A and B. The degree specifies whether to only include all main effects,
     or also interactions between the components.
 
     Examples:

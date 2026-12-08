@@ -94,7 +94,8 @@ def initialize_feasible(params, complete=False, max_tries=1000):
 def init_random(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
-    be within the constraints.
+    be within the constraints. By default (`complete=False`), only the
+    factors' levels are sampled; with `complete=True`, the whole region.
 
     Parameters
     ----------
