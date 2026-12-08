@@ -268,7 +268,7 @@ class BudgetConstraints:
                 levels = sorted({int(k) for pair in pairs for k in pair})
                 problems.append(
                     f"{'mixture factor' if columns[j].is_mixture and j != rest else 'factor'} {names[j]!r}: the levels "
-                    f"{', '.join(f'{values[j][k]:g}' for k in levels)} are within rounding of each other (1e-9 in "
+                    f"{', '.join(f'{values[j][k]:.12g}' for k in levels)} are within rounding of each other (1e-9 in "
                     f"coded units, or 1e-9 of the factor's largest level as labels), so {reason}"
                 )
 
@@ -334,14 +334,15 @@ class BudgetConstraints:
 
     def _missing_remainders(self, rest_levels: list) -> list[float]:
         """The remainders (one minus one level per mixture factor) that are not levels of `mixture_rest`."""
-        # The sums are built factor by factor, those within 1e-9 merged, so the set stays as small as the number of
-        # distinct sums
+        # The sums are built factor by factor, those within rounding (1e-12) merged, so the set stays as small as the
+        # number of distinct sums. Merging within 1e-9 would add up over the factors and lose a remainder; sums that
+        # are within 1e-9 of each other give remainders that close, which the check of the levels reports
         sums = np.zeros(1)
         for f in self.factors:
             if f.is_mixture:
                 sums = np.unique(np.add.outer(sums, np.asarray(f.coords_)[:, 0]))
                 sums = sums[sums <= 1 + 1e-9]
-                sums = sums[np.append(True, np.diff(sums) > 1e-9)]
+                sums = sums[np.append(True, np.diff(sums) > 1e-12)]
         levels = np.asarray(rest_levels, dtype=np.float64)
         return sorted(float(1 - s) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9))
 

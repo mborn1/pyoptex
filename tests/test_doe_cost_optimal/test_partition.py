@@ -509,6 +509,13 @@ def test_only_levels_are_costed():
     for name in ("M1", "M2"):
         assert f"mixture factor '{name}': the levels 0, 7.5e-10 are within rounding" in str(e.value), str(e.value)
 
+    # Levels 7.5e-10 apart in the mixture factors leave mixture_rest remainders that close; merged, they would add up
+    # over the factors and lose one
+    mix = [Factor(f"A{i}", type="mixture", levels=[0, 0.25 if i % 2 == 0 else 0.25000000075, 1]) for i in range(4)]
+    remainders = "0.2499999985, 0.24999999925, 0.4999999985, 0.49999999925, 0.5, 0.74999999925, 0.75"
+    with pytest.raises(ValueError, match=re.escape(f"factor 'M3': the levels {remainders} are within rounding")):
+        BudgetConstraints([Resource("r", 10, components)], mix, mixture_rest=rest)
+
 
 #######################################################################
 # Input forms
