@@ -711,6 +711,9 @@ which are passed to the design generation functions.
 >>> print(estimation_variance(Y, params))
 >>> print(power(Y, params))
 
+The power is NaN, with a warning, for a term whose degrees of freedom are below 1, such as A
+in the small cost-optimal design above; `ddf="satterthwaite"` may still give a value.
+
 .. list-table::
   :align: center
   :widths: 1 1
