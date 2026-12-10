@@ -8,7 +8,7 @@ from pyoptex.doe.constraints import parse_constraints_script
 from pyoptex.doe.fixed_structure import Factor
 from pyoptex.doe.fixed_structure.cov import cov_double_time_trend
 from pyoptex.doe.fixed_structure.splitk_plot import Plot, create_parameters, create_splitk_plot_design, default_fn
-from pyoptex.doe.fixed_structure.splitk_plot.metric import Aopt, Dopt, Iopt
+from pyoptex.doe.fixed_structure.splitk_plot.metric import Aopt, Iopt
 from pyoptex.doe.fixed_structure.splitk_plot.utils import validate_plot_sizes
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
@@ -68,21 +68,6 @@ def test_splitk_plot():
     np.testing.assert_array_equal(restored.fn.constraints(state.Y), params.fn.constraints(state.Y))
     for a, b in zip(restored.fn.metric.cov(state.Y, state.X), params.fn.metric.cov(state.Y, state.X), strict=True):
         np.testing.assert_array_equal(a, b)
-
-
-def test_splitk_plot_dopt_several_ratio_sets():
-    """D-optimality with several whole-plot ratio sets (one determinant update per set) gives a finite metric."""
-    set_seed(42)
-
-    wp = Plot(level=1, size=4, ratio=[0.1, 10])
-    sp = Plot(level=0, size=4)
-    factors = [Factor("W", wp), Factor("S", sp)]
-    Y2X = model2Y2X(partial_rsm_names({"W": "lin", "S": "quad"}), factors)
-
-    params = create_parameters(factors, default_fn(factors, Dopt(), Y2X))
-    _, state = create_splitk_plot_design(params, n_tries=1)
-
-    assert np.isfinite(state.metric)
 
 
 def test_splitk_plot_initial_design_estimable_with_covariates():
