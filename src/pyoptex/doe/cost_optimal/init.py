@@ -65,7 +65,8 @@ def init(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
     be within the constraints. By default (`complete=False`), only the
-    factors' levels are sampled; with `complete=True`, the whole region.
+    factors' levels are sampled; with `complete=True`, continuous factors
+    are sampled anywhere in their coded range [-1, 1].
 
     Parameters
     ----------

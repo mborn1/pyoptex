@@ -761,14 +761,16 @@ A design with any grouping can be evaluated, such as a textbook or published des
 or one read from a file. Use the fixed structure
 :py:func:`create_parameters <pyoptex.doe.fixed_structure.wrapper.create_parameters>`
 with one :py:class:`RandomEffect(Z, ratio) <pyoptex.doe.fixed_structure.utils.RandomEffect>`
-per stratum, with `Z` the group number of each run. Give the factors that are changed
-together the same `RandomEffect` object, so that they share one random effect.
+per stratum, with `Z` the group of each run, numbered 0, 1, 2, … without gaps. Give the
+factors that are changed together the same `RandomEffect` object, so that they share one
+random effect.
 `evaluate_metrics` and `estimation_variance_matrix` then work as for a generated design,
 so designs from anywhere can be compared with the same variance ratios.
 
 For example, a small unbalanced split-plot design of 12 runs, in whole plots of
 3, 2, 4 and 3 runs. The whole-plot factors W and V are changed together, and S is the
-subplot factor. For a design from a file, `Z` is its whole-plot column.
+subplot factor. For a design from a file, `pd.factorize(df['whole_plot'])[0]` turns its
+whole-plot column (numbered from 1, or labels) into such codes.
 
 >>> import numpy as np
 >>> import pandas as pd
