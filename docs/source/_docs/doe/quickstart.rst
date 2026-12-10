@@ -764,8 +764,8 @@ with one :py:class:`RandomEffect(Z, ratio) <pyoptex.doe.fixed_structure.utils.Ra
 per stratum, with `Z` the group of each run, numbered 0, 1, 2, … without gaps. Give the
 factors that are changed together the same `RandomEffect` object, so that they share one
 random effect. A stratum that no factor carries, such as random blocks in which every
-factor varies within a block, is passed as a `RandomEffect` in the `block_effects`
-argument of `create_parameters` instead.
+factor varies within a block, is passed in the `block_effects` argument of
+`create_parameters` instead, as a list: `block_effects=[RandomEffect(Z, ratio)]`.
 `evaluate_metrics` and `estimation_variance_matrix` then work as for a generated design,
 so designs from anywhere can be compared with the same variance ratios.
 
