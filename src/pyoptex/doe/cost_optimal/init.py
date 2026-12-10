@@ -77,7 +77,7 @@ def init(params, n=1, complete=False):
     complete : bool
         False means use the coordinates and prior specified in params,
         otherwise, no coords or prior are used.
-        Can be used to perform a complete sample of the design space.
+        True samples continuous factors anywhere in their coded range [-1, 1].
 
     Returns
     -------

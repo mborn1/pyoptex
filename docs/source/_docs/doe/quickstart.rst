@@ -763,14 +763,16 @@ or one read from a file. Use the fixed structure
 with one :py:class:`RandomEffect(Z, ratio) <pyoptex.doe.fixed_structure.utils.RandomEffect>`
 per stratum, with `Z` the group of each run, numbered 0, 1, 2, … without gaps. Give the
 factors that are changed together the same `RandomEffect` object, so that they share one
-random effect.
+random effect. A stratum that no factor carries, such as random blocks in which every
+factor varies within a block, is passed as a `RandomEffect` in the `block_effects`
+argument of `create_parameters` instead.
 `evaluate_metrics` and `estimation_variance_matrix` then work as for a generated design,
 so designs from anywhere can be compared with the same variance ratios.
 
 For example, a small unbalanced split-plot design of 12 runs, in whole plots of
 3, 2, 4 and 3 runs. The whole-plot factors W and V are changed together, and S is the
 subplot factor. For a design from a file, `pd.factorize(df['whole_plot'])[0]` turns its
-whole-plot column (numbered from 1, or labels) into such codes.
+whole-plot column (numbered from 1, or labels, without missing values) into such codes.
 
 >>> import numpy as np
 >>> import pandas as pd
