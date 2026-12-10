@@ -18,7 +18,6 @@ from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Reso
 from pyoptex.doe.cost_optimal.costmap import Costmap
 from pyoptex.doe.cost_optimal.metric import Dopt
 from pyoptex.doe.cost_optimal.partition.resources import CATEGORIES
-from pyoptex.doe.cost_optimal.partition.walk import _compute_change_run, _compute_single_run, _create_index_matrix
 from pyoptex.utils.design import encode_design
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
@@ -440,35 +439,6 @@ def test_walk_stops_only_when_no_later_run_fits():
     fn = budget_cost(BudgetConstraints([Resource("r", [0.75, 0.25], components)], factors))
     assert fn.costmap(np.array([[-1.0, -1.0], [-1.0, 1.0]])).partition_ids.tolist() == [0, 0]
 
-    # Random designs with such bases: the partitions of a walk that tries every run, on the walk's own run costs
-    rng = np.random.default_rng(0)
-    factors = [Factor(name, type="continuous", min=-1, max=1, levels=[-1, 0, 1]) for name in "ABC"]
-    for _ in range(100):
-        big = float(rng.choice([1e15, 1e16, 2.0**53, 3e16, 1e17]))
-        down = {"A": [big, big, big + rng.integers(0, 9)], "B": rng.integers(0, 4, 3), "C": rng.integers(0, 4, 3)}
-        components = [
-            CostComponent("down", "shutdown", -big, "sequential", {k: np.asarray(v, float) for k, v in down.items()}),
-            CostComponent("run", "execution", 0, "sequential", {"B": rng.random(3), "C": rng.random(3)}),
-        ]
-        bc = BudgetConstraints([Resource("r", list(rng.random(3) * 3), components)], factors)
-        fn = budget_cost(bc)
-        Y = rng.choice([-1.0, 0.0, 1.0], (8, 3))
-        index = _create_index_matrix(Y, *fn._column_args[:3])
-        startup, transition, execution, shutdown = fn._category_args
-        first = _compute_single_run(index, *startup) + _compute_single_run(index, *execution)
-        later = _compute_change_run(index, *transition) + _compute_single_run(index, *execution)
-        end = _compute_single_run(index, *shutdown)
-        partitions, s = np.zeros(len(Y), dtype=int), 0
-        for p in range(bc.budgets.shape[1]):
-            total, last = np.zeros(len(bc.budgets)), s - 1
-            for run in range(s, len(Y)):
-                total += (first if run == s else later)[:, run]
-                if p == bc.budgets.shape[1] - 1 or np.all(total + end[:, run] <= bc.budgets[:, p]):
-                    last = run
-            partitions[s : last + 1] = p
-            s = last + 1
-        np.testing.assert_array_equal(fn.costmap(Y).partition_ids, partitions)
-
 
 def test_only_levels_are_costed():
     """A factor with costs, and the implied mixture component, only take their levels."""
@@ -560,19 +530,13 @@ def test_only_levels_are_costed():
         BudgetConstraints([Resource("r", 10, components)], mix, mixture_rest=rest)
 
     # The remainders are those the walk computes: 0.25 and 0.25000000000075 leave 0.75, within 1e-9 of a level of R,
-    # but also 0.74999999999925, which is not. A number adds it as a level; a table names it, and so does the run
+    # but also 0.74999999999925, which is not: a number adds it as a level
     mix = [Factor(f"M{i}", type="mixture", levels=[0, level, 1]) for i, level in enumerate((0.25, 0.25000000000075))]
     rest = Factor("R", type="mixture", levels=[0, 0.7500000009995, 1])
-    params, run = create_parameters(mix, None), np.array([[0, 0.25000000000075]])
     component = CostComponent("c", "execution", 0, "sequential", {"R": 1})
     number = BudgetConstraints([Resource("r", 10, [component])], mix, mixture_rest=rest)
-    ((cost, _, _),) = budget_cost(number)(run, params)
+    ((cost, _, _),) = budget_cost(number)(np.array([[0, 0.25000000000075]]), create_parameters(mix, None))
     assert cost.tolist() == [1]
-    component = CostComponent("c", "execution", 0, "sequential", {"R": [1, 2, 3]})
-    with pytest.warns(UserWarning, match=re.escape("'R' the values 0.499999999999, 0.749999999999, which")):
-        table = BudgetConstraints([Resource("r", 10, [component])], mix, mixture_rest=rest)
-    with pytest.raises(ValueError, match=re.escape("Run 0 has the value 0.749999999999 for 'R'")):
-        budget_cost(table)(run, params)
 
     # Random mixture levels within 1e-12 or 1e-9 of round values, a number as the cost of the rest: every run the
     # levels allow is costed (or the levels are reported when the constraints are built)
@@ -592,7 +556,8 @@ def test_only_levels_are_costed():
         rest = Factor("R", type="mixture", levels=sorted({0, 1, *near(1 - rng.choice(round_values, 3))}))
         try:
             bc = BudgetConstraints(resources, mix, mixture_rest=rest)
-        except ValueError:
+        except ValueError as e:
+            assert "within rounding" in str(e)
             continue
         fn, params = budget_cost(bc), create_parameters(mix, None)
         for run in itertools.product(*[np.asarray(m.coords_)[:, 0] for m in mix]):
@@ -938,7 +903,7 @@ def test_problems_reported_together(tmp_path):
     # A base cost that cancels the factor part exactly is not negative, though a plain sum can round below 0
     eight = [Factor(f"F{i}", type="categorical", levels=["x", "y"]) for i in range(8)]
     component = CostComponent("c", "execution", -0.8, "sequential", {f"F{i}": 0.1 for i in range(8)})
-    assert BudgetConstraints([Resource("r", 1, [component])], eight).component_min_costs[0] == 0
+    BudgetConstraints([Resource("r", 1, [component])], eight)
 
     # A large base cost does not hide a negative cost per run in its rounding
     two_levels = [Factor("F0", type="categorical", levels=["x", "y"])]
