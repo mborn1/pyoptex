@@ -1075,7 +1075,7 @@ class BudgetCost:
                 value = 1 - Y[bad_run, self._column_args[0]].sum()
             raise ValueError(
                 f"Run {bad_run}{' (of the prior)' if bad_run < self._nprior else ''} has the value "
-                f"{value:g} for {self._columns[bad_col]!r}, which is not one of its levels: a factor with costs "
+                f"{value:.12g} for {self._columns[bad_col]!r}, which is not one of its levels: a factor with costs "
                 f"only takes its levels; give it one of them, or add that value as a level with its costs"
             )
 

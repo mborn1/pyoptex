@@ -559,6 +559,49 @@ def test_only_levels_are_costed():
     with pytest.raises(ValueError, match=re.escape(f"factor 'M3': the levels {remainders} are within rounding")):
         BudgetConstraints([Resource("r", 10, components)], mix, mixture_rest=rest)
 
+    # The remainders are those the walk computes: 0.25 and 0.25000000000075 leave 0.75, within 1e-9 of a level of R,
+    # but also 0.74999999999925, which is not. A number adds it as a level; a table names it, and so does the run
+    mix = [Factor(f"M{i}", type="mixture", levels=[0, level, 1]) for i, level in enumerate((0.25, 0.25000000000075))]
+    rest = Factor("R", type="mixture", levels=[0, 0.7500000009995, 1])
+    params, run = create_parameters(mix, None), np.array([[0, 0.25000000000075]])
+    component = CostComponent("c", "execution", 0, "sequential", {"R": 1})
+    number = BudgetConstraints([Resource("r", 10, [component])], mix, mixture_rest=rest)
+    ((cost, _, _),) = budget_cost(number)(run, params)
+    assert cost.tolist() == [1]
+    component = CostComponent("c", "execution", 0, "sequential", {"R": [1, 2, 3]})
+    with pytest.warns(UserWarning, match=re.escape("'R' the values 0.499999999999, 0.749999999999, which")):
+        table = BudgetConstraints([Resource("r", 10, [component])], mix, mixture_rest=rest)
+    with pytest.raises(ValueError, match=re.escape("Run 0 has the value 0.749999999999 for 'R'")):
+        budget_cost(table)(run, params)
+
+    # Random mixture levels within 1e-12 or 1e-9 of round values, a number as the cost of the rest: every run the
+    # levels allow is costed (or the levels are reported when the constraints are built)
+    rng = np.random.default_rng(3)
+    offsets = [0, 7.5e-13, 1e-12, 5e-10, 9.995e-10, 1e-9, 1.0003e-9, 2e-9]
+
+    def near(values):
+        return [float(v + rng.choice(offsets) * rng.choice([-1, 1])) for v in values]
+
+    round_values = [0.25, 0.5, 0.2, 0.4]
+    resources = [Resource("r", 1e9, [CostComponent("c", "execution", 0, "sequential", {"R": 1})])]
+    for _ in range(400):
+        mix = [
+            Factor(f"M{i}", type="mixture", levels=sorted({0, 1, *near(rng.choice(round_values, 2))}))
+            for i in range(int(rng.integers(2, 4)))
+        ]
+        rest = Factor("R", type="mixture", levels=sorted({0, 1, *near(1 - rng.choice(round_values, 3))}))
+        try:
+            bc = BudgetConstraints(resources, mix, mixture_rest=rest)
+        except ValueError:
+            continue
+        fn, params = budget_cost(bc), create_parameters(mix, None)
+        for run in itertools.product(*[np.asarray(m.coords_)[:, 0] for m in mix]):
+            remainder = 1.0
+            for value in run:
+                remainder -= value
+            if remainder >= -1e-9:
+                fn(np.array([run]), params)
+
 
 #######################################################################
 # Input forms

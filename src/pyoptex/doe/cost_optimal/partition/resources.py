@@ -299,8 +299,8 @@ class BudgetConstraints:
             mixture_names = ", ".join(repr(str(f.name)) for f in self.factors if f.is_mixture)
             warnings.warn(
                 f"The levels of the mixture factors {mixture_names} leave mixture_rest {names[rest]!r} the values "
-                f"{', '.join(f'{v:g}' for v in missing)}, which are not its levels and have no cost in its tables: a "
-                f"run with such a value stops the optimization with an error, so add them as levels unless a "
+                f"{', '.join(f'{v:.12g}' for v in missing)}, which are not its levels and have no cost in its tables: "
+                f"a run with such a value stops the optimization with an error, so add them as levels unless a "
                 f"constraint rules those runs out",
                 stacklevel=2,
             )
@@ -334,17 +334,22 @@ class BudgetConstraints:
 
     def _missing_remainders(self, rest_levels: list) -> list[float]:
         """The remainders (one minus one level per mixture factor) that are not levels of `mixture_rest`."""
-        # The sums are built factor by factor, those within rounding (1e-12) merged, so the set stays as small as the
-        # number of distinct sums. Merging within 1e-9 would add up over the factors and lose a remainder; sums that
-        # are within 1e-9 of each other give remainders that close, which the check of the levels reports
-        sums = np.zeros(1)
+        # As the walk computes them: from 1, the levels of the mixture factors subtracted in factor order
+        remainders = np.ones(1)
         for f in self.factors:
             if f.is_mixture:
-                sums = np.unique(np.add.outer(sums, np.asarray(f.coords_)[:, 0]))
-                sums = sums[sums <= 1 + 1e-9]
-                sums = sums[np.append(True, np.diff(sums) > 1e-12)]
+                remainders = np.unique(np.subtract.outer(remainders, np.asarray(f.coords_)[:, 0]))
+                remainders = remainders[remainders >= -1e-9]
+
+        # Each tested as the walk tests it, nothing merged before. A missing one within rounding (1e-12) of one kept
+        # is covered by it, as the walk takes a level within 1e-9; remainders between 1e-12 and 1e-9 apart are both
+        # kept, and the check of the levels reports them
         levels = np.asarray(rest_levels, dtype=np.float64)
-        return sorted(float(1 - s) for s in sums if not np.any(np.abs(1 - s - levels) < 1e-9))
+        missing: list[float] = []
+        for r in remainders:
+            if not np.any(np.abs(r - levels) < 1e-9) and (len(missing) == 0 or r - missing[-1] > 1e-12):
+                missing.append(float(r))
+        return missing
 
     @staticmethod
     def _budgets(resources: Sequence[Resource], problems: list[str]) -> np.ndarray:
