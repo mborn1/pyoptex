@@ -116,7 +116,7 @@ Start by importing the necessary modules
 >>> )
 >>> from pyoptex.doe.fixed_structure.metric import Dopt
 
-Setting the seed makes the generation reproducible: the same seed gives the same design on the same platform.
+Setting the seed with :py:func:`set_seed <pyoptex.set_seed>` makes the generation reproducible: the same seed gives the same design on the same platform.
 
 >>> set_seed(42)
 
