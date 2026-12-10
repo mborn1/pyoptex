@@ -18,6 +18,7 @@ from pyoptex.doe.cost_optimal.cost import BudgetConstraints, CostComponent, Reso
 from pyoptex.doe.cost_optimal.costmap import Costmap
 from pyoptex.doe.cost_optimal.metric import Dopt
 from pyoptex.doe.cost_optimal.partition.resources import CATEGORIES
+from pyoptex.doe.cost_optimal.partition.walk import _compute_change_run, _compute_single_run, _create_index_matrix
 from pyoptex.utils.design import encode_design
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
 from tests._helpers import assert_frame_equal, load_reference
@@ -425,6 +426,48 @@ def test_prior_between_calls():
     # The returned arrays are kept for the next call, so they cannot be changed
     with pytest.raises(ValueError, match="read-only"):
         fn(Y, with_prior)[0][0][0] = 0
+
+
+def test_walk_stops_only_when_no_later_run_fits():
+    """The walk stops trying runs only when no later run can end the partition, on its own run costs: a shutdown base
+    that cancels large factor costs does not move runs to a later partition."""
+    # The exact smallest shutdown is 1, but the walk's own sums give the runs 2 and 0: the second run ends day 0
+    factors = [Factor(name, type="continuous", min=-1, max=1, levels=[-1, 1]) for name in "AB"]
+    components = [
+        CostComponent("down", "shutdown", -1e16, "sequential", {"A": [1e16, 1e16], "B": [2, 1]}),
+        CostComponent("run", "execution", 0, "sequential", {"B": [0.5, 0]}),
+    ]
+    fn = budget_cost(BudgetConstraints([Resource("r", [0.75, 0.25], components)], factors))
+    assert fn.costmap(np.array([[-1.0, -1.0], [-1.0, 1.0]])).partition_ids.tolist() == [0, 0]
+
+    # Random designs with such bases: the partitions of a walk that tries every run, on the walk's own run costs
+    rng = np.random.default_rng(0)
+    factors = [Factor(name, type="continuous", min=-1, max=1, levels=[-1, 0, 1]) for name in "ABC"]
+    for _ in range(100):
+        big = float(rng.choice([1e15, 1e16, 2.0**53, 3e16, 1e17]))
+        down = {"A": [big, big, big + rng.integers(0, 9)], "B": rng.integers(0, 4, 3), "C": rng.integers(0, 4, 3)}
+        components = [
+            CostComponent("down", "shutdown", -big, "sequential", {k: np.asarray(v, float) for k, v in down.items()}),
+            CostComponent("run", "execution", 0, "sequential", {"B": rng.random(3), "C": rng.random(3)}),
+        ]
+        bc = BudgetConstraints([Resource("r", list(rng.random(3) * 3), components)], factors)
+        fn = budget_cost(bc)
+        Y = rng.choice([-1.0, 0.0, 1.0], (8, 3))
+        index = _create_index_matrix(Y, *fn._column_args[:3])
+        startup, transition, execution, shutdown = fn._category_args
+        first = _compute_single_run(index, *startup) + _compute_single_run(index, *execution)
+        later = _compute_change_run(index, *transition) + _compute_single_run(index, *execution)
+        end = _compute_single_run(index, *shutdown)
+        partitions, s = np.zeros(len(Y), dtype=int), 0
+        for p in range(bc.budgets.shape[1]):
+            total, last = np.zeros(len(bc.budgets)), s - 1
+            for run in range(s, len(Y)):
+                total += (first if run == s else later)[:, run]
+                if p == bc.budgets.shape[1] - 1 or np.all(total + end[:, run] <= bc.budgets[:, p]):
+                    last = run
+            partitions[s : last + 1] = p
+            s = last + 1
+        np.testing.assert_array_equal(fn.costmap(Y).partition_ids, partitions)
 
 
 def test_only_levels_are_costed():

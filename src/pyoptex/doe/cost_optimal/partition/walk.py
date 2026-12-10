@@ -154,7 +154,7 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
 
     The arguments other than Y are tuples: `columns` (mixture_cols, cost_indices, n_levels,
     used), each category (base_cost, cost_matrix, cost_agg_mode, non_zero_costs), `budget`
-    (budgets, min_shutdown, tuple_of, tuple_budgets) and `prior` (start_run, start_partition,
+    (budgets, tuple_of, tuple_budgets) and `prior` (start_run, start_partition,
     left, prior_charged, prior_partitions, prior_Y): where the walk starts after the prior, the
     charges and partitions of the runs before it, and all decoded runs of the prior.
 
@@ -168,7 +168,7 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
     3 shutdown (the last run of a partition).
     """
     mixture_cols, cost_indices, n_levels, used = columns
-    budgets, min_shutdown, tuple_of, tuple_budgets = budget
+    budgets, tuple_of, tuple_budgets = budget
     start_run, start_partition, left, prior_charged, prior_partitions, prior_Y = prior
     n_resources, n_partitions = budgets.shape
     N = Y.shape[0]
@@ -212,6 +212,12 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
         exec_cost = _compute_single_run(index_matrix, *execution)
         end_cost = _compute_single_run(index_matrix, *shutdown)
 
+        # The cheapest shutdown from every run on, from the walk's own shutdown costs
+        min_end = end_cost.copy()
+        for run in range(len(Ynew) - 2, -1, -1):
+            for rsc in range(n_resources):
+                min_end[rsc, run] = min(end_cost[rsc, run], min_end[rsc, run + 1])
+
         start = 0
         # Loop over partitions
         for partition in range(start_partition, n_partitions):
@@ -233,8 +239,9 @@ def _cost(Y, columns, startup, transition, execution, shutdown, budget, prior):
                         total[rsc] += (start_cost if run == start else trans_cost)[rsc, run] + exec_cost[rsc, run]
                         if total[rsc] + end_cost[rsc, run] > available[rsc]:
                             fits = False
-                        # Costs are never negative: once even the cheapest shutdown does not fit, no later run can
-                        if total[rsc] + min_shutdown[rsc] > available[rsc]:
+                        # Costs are never negative, so the total never goes down: once even the cheapest shutdown
+                        # of this run or a later one does not fit, no later run can
+                        if total[rsc] + min_end[rsc, run] > available[rsc]:
                             stop = True
                     if fits:
                         end = run

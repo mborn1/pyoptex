@@ -947,7 +947,6 @@ class BudgetCost:
         bc = budget_constraints
         self.__name__ = "budget_cost"
         self.budget_constraints = bc
-        n_resources = bc.budgets.shape[0]
 
         # pyoptex's decorator decodes the design before the walk sees it (only categorical factors need it)
         self._fn = cost_fn(
@@ -968,15 +967,10 @@ class BudgetCost:
         # Per category, the arrays of its components
         self._category_args = tuple(_category_arrays(bc, c) for c in range(len(CATEGORIES)))
 
-        # The cheapest shutdown of each resource, and per resource the tuple of each partition:
-        # partitions that share a carried-over budget share a tuple
-        is_shutdown = bc.component_categories == CATEGORIES.index("shutdown")
-        min_shutdown = np.array(
-            [np.sum(bc.component_min_costs[is_shutdown & (bc.component_resources == r)]) for r in range(n_resources)]
-        )
+        # Per resource the tuple of each partition: partitions that share a carried-over budget share a tuple
         own = ~np.isnan(bc.budgets)
         tuple_of = (np.cumsum(own.ravel()) - 1).reshape(own.shape).astype(np.int64)
-        self._budget_args = (bc.budgets, min_shutdown, tuple_of, bc.budgets[own])
+        self._budget_args = (bc.budgets, tuple_of, bc.budgets[own])
         self._tuple_budgets = [float(b) for b in bc.budgets[own]]
 
         # To decode a design for the costmap, as pyoptex's decorator does
