@@ -26,6 +26,10 @@ class ConstraintsFunc:
     evaluated : bool
         Whether the function has been evaluated. This determines
         the type of the `fn` attribute.
+    script : str or None
+        The user's constraints script, which rebuilds this constraint with
+        ``parse_constraints_script(script, factors)``: "" means no constraints,
+        and None means a constraint built in Python that has no script.
     """
 
     def __init__(self, fn, **kwargs):
@@ -43,6 +47,7 @@ class ConstraintsFunc:
         self._fn = None
         self.kwargs = kwargs
         self.evaluated = False
+        self.script = None
 
     def __call__(self, *args, **kwargs):
         """
