@@ -160,7 +160,7 @@ def _ratio_titles(params, prefix="A-priori variance ratios: "):
             )
             for j in range(ratios.shape[1])
         ]
-    return [prefix + ", ".join(f"{label} = {r:.3f}" for label, r in zip(labels, rs, strict=True)) for rs in ratios]
+    return [prefix + "; ".join(f"{label} = {r:.4g}" for label, r in zip(labels, rs, strict=True)) for rs in ratios]
 
 
 def plot_fraction_of_design_space(Y, params, N=10000):

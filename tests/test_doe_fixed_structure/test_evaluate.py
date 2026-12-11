@@ -194,8 +194,8 @@ def test_plot_estimation_variance_matrix_names_without_model():
     fig = plot_estimation_variance_matrix(Y, params)
     assert list(fig.data[0].x) == list(plot_estimation_variance_matrix(Y, params, model).data[0].x)
     assert [a.text for a in fig.layout.annotations] == [
-        "A-priori variance ratios: W, V = 1.000",
-        "A-priori variance ratios: W, V = 10.000",
+        "A-priori variance ratios: W, V = 1",
+        "A-priori variance ratios: W, V = 10",
     ]
 
 

@@ -142,7 +142,7 @@ def _ratio_titles(params, prefix="A-priori variance ratios: "):
     if not any(f.grouped for f in params.factors):
         return None
     return [
-        prefix + ", ".join(f"{f.name!s}={r:.3f}" for f, r in zip(params.factors, rs, strict=True) if f.grouped)
+        prefix + "; ".join(f"{f.name!s} = {r:.4g}" for f, r in zip(params.factors, rs, strict=True) if f.grouped)
         for rs in params.ratios
     ]
 
