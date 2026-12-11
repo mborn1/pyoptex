@@ -541,10 +541,14 @@ class Aliasing(Metric):
         # Compute aliasing matrix
         Xeff = X[:, self.effects]
         Xa = X[:, self.alias]
-        if np.linalg.matrix_rank(Xeff) < Xeff.shape[1]:
+        if Xeff.shape[1] > 0 and np.linalg.matrix_rank(Xeff) < Xeff.shape[1]:
             return -np.inf
         M = Xeff.T @ params.Vinv @ Xeff
-        A = np.linalg.solve(M, Xeff.T @ params.Vinv) @ Xa
+        # The rank check catches dependent effect columns; the solve can still fail when independent columns are on very different scales
+        try:
+            A = np.linalg.solve(M, Xeff.T @ params.Vinv) @ Xa
+        except np.linalg.LinAlgError:
+            return -np.inf
 
         # Multiply by weights
         if self.W is not None:
