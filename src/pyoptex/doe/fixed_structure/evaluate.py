@@ -37,6 +37,10 @@ def evaluate_metrics(Y, params, metrics):
         The resulting evaluations of the metrics on the design.
     """
     assert isinstance(Y, pd.DataFrame), "Y must be a denormalized and decoded dataframe"
+    assert len(Y) == params.nruns, (
+        f"The design has {len(Y)} runs, but the parameters are for {params.nruns}: "
+        "evaluate it with the parameters it was made with."
+    )
     Y = Y.copy()
 
     # Normalize Y
@@ -83,6 +87,10 @@ def fraction_of_design_space(Y, params, N=10000):
         ratio sets provided.
     """
     assert isinstance(Y, pd.DataFrame), "Y must be a denormalized and decoded dataframe"
+    assert len(Y) == params.nruns, (
+        f"The design has {len(Y)} runs, but the parameters are for {params.nruns}: "
+        "evaluate it with the parameters it was made with."
+    )
     Y = Y.copy()
 
     # Normalize Y
@@ -188,6 +196,10 @@ def _model_matrix(Y, params):
         The number of columns of Y2X, where the covariate columns begin.
     """
     assert isinstance(Y, pd.DataFrame), "Y must be a denormalized and decoded dataframe"
+    assert len(Y) == params.nruns, (
+        f"The design has {len(Y)} runs, but the parameters are for {params.nruns}: "
+        "evaluate it with the parameters it was made with."
+    )
     Y = Y.copy()
 
     # Normalize Y
