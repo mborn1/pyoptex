@@ -197,9 +197,11 @@ def create_parameters(factors, fn, prior=None, grps=None, use_formulas=True):
     Vinv = np.array([obs_var(plot_sizes, ratios=c) for c in cs])
 
     # Determine a prior
+    nprior, prior_plots = 0, None
     if prior is not None:
         # Expand prior
         prior, old_plots = prior
+        nprior, prior_plots = len(prior), old_plots
         assert all(isinstance(p, Plot) for p in old_plots), "Old plots must be of type Plot"
 
         # Normalize factors (on a copy, so the caller's prior is not changed)
@@ -253,6 +255,7 @@ def create_parameters(factors, fn, prior=None, grps=None, use_formulas=True):
 
     # Define which groups to optimize
     lgrps = level_grps(old_plot_sizes, plot_sizes)
+    extra_grps = grps
     if grps is None:
         grps = [lgrps[lvl] for lvl in effect_levels]
     else:
@@ -264,25 +267,29 @@ def create_parameters(factors, fn, prior=None, grps=None, use_formulas=True):
 
     # Create the parameters
     params = Parameters(
-        fn,
-        factors,
-        nruns,
-        effect_types,
-        effect_levels,
-        grps,
-        grp_runs,
-        ratios,
-        coords,
-        prior,
-        colstart,
-        Zs,
-        Vinv,
-        plot_sizes,
-        np.ascontiguousarray(cs),
-        alphas,
-        thetas,
-        thetas_inv,
-        use_formulas,
+        fn=fn,
+        factors=factors,
+        nruns=nruns,
+        effect_types=effect_types,
+        effect_levels=effect_levels,
+        grps=grps,
+        grp_runs=grp_runs,
+        ratios=ratios,
+        coords=coords,
+        prior=prior,
+        colstart=colstart,
+        Zs=Zs,
+        Vinv=Vinv,
+        block_effects=(),
+        nprior=nprior,
+        extra_grps=extra_grps,
+        plot_sizes=plot_sizes,
+        c=np.ascontiguousarray(cs),
+        alphas=alphas,
+        thetas=thetas,
+        thetas_inv=thetas_inv,
+        compute_update=use_formulas,
+        prior_plots=prior_plots,
     )
 
     return params

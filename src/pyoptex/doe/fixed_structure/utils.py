@@ -10,8 +10,13 @@ from ...utils.factor import FactorMixin
 
 FunctionSet = namedtuple("FunctionSet", "metric Y2X constraints constraintso init")
 Parameters = namedtuple(
-    "Parameters", "fn factors nruns effect_types effect_levels grps grp_runs ratios coords prior colstart Zs Vinv"
+    "Parameters",
+    "fn factors nruns effect_types effect_levels grps grp_runs ratios coords prior colstart Zs Vinv"
+    " block_effects nprior extra_grps",
 )
+Parameters.block_effects.__doc__ = "The block effects as given, which Vinv includes but does not keep apart."
+Parameters.nprior.__doc__ = "The number of runs of the prior design, before it is padded to nruns (0 without a prior)."
+Parameters.extra_grps.__doc__ = "The groups to optimize as given, without the automatically added groups (or None)."
 State = namedtuple("State", "Y X metric")
 
 __RandomEffect__ = namedtuple("__RandomEffect__", "Z ratio", defaults=(None, 1))
