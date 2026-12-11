@@ -46,6 +46,15 @@ def set_nb_cores(n=1):
     os.environ["VECLIB_MAXIMUM_THREADS"] = str(n)
 
 
+def _seeded_call(seed, fn, args):
+    """Seeds the worker, then calls fn with args."""
+    # Imported here: at the top, it would load numba before set_nb_cores can limit its threads
+    from .._seed import set_seed
+
+    set_seed(seed)
+    return fn(*args)
+
+
 def parallel_generation(fn, *args, ncores=None, parallel_arg_name=None, **kwargs):
     """
     Allows parallel generation of the design. For example, the generation using the
@@ -55,6 +64,10 @@ def parallel_generation(fn, *args, ncores=None, parallel_arg_name=None, **kwargs
 
     If `ncores` is not specified, the number of cores will be set to the number of
     available cores on the machine.
+
+    Calling :py:func:`set_seed <pyoptex._seed.set_seed>` before `parallel_generation`
+    gives a reproducible result for the same `ncores`, because each worker gets its own
+    seed drawn from it.
 
     Parameters
     ----------
@@ -154,19 +167,22 @@ def parallel_generation(fn, *args, ncores=None, parallel_arg_name=None, **kwargs
 
     # Prepare the arguments
     args = list(args) + [kwargs.get(name, value) for name, value in fn_args[len(args) :]]
-    args = [list(args)] * ncores
+    args = [list(args) for _ in range(ncores)]
     for i in range(len(args)):
         if i < nreps_remainder:
             args[i][parallel_arg_idx] = nreps_per_core + 1
         else:
             args[i][parallel_arg_idx] = nreps_per_core
 
+    # One seed per worker, drawn from the parent's numpy stream
+    seeds = np.random.randint(2**31 - 1, size=ncores).tolist()
+
     # Map the results
     with multiprocessing.Pool(ncores) as p:
         print(f"Starting parallel generation with {nreps} repetitions on {ncores} cores")
         try:
             # Generate the designs in parallel
-            mapresults = p.starmap_async(fn, args)
+            mapresults = p.starmap_async(_seeded_call, [(s, fn, a) for s, a in zip(seeds, args, strict=True)])
             results = mapresults.get()
         except KeyboardInterrupt:
             # Send stop signal to subprocesses and collect the results
