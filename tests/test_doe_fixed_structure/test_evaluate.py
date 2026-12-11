@@ -110,6 +110,16 @@ def test_constraints_script_rebuilds():
     assert str(parse_constraints_script(d.script, factors)) == str(d)
 
 
+def test_default_fn_keeps_the_users_script():
+    """
+    default_fn keeps the user's script, read before it adds the mixture constraint, so a default_fn rebuilt from
+    that script adds the mixture constraint once.
+    """
+    factors = [Factor("x"), Factor("A", type="mixture", levels=[0, 0.5, 1]), Factor("B", type="mixture")]
+    c = parse_constraints_script("(`x` > 0.5) & (`A` > 0.2)", factors)
+    assert default_fn(factors, Dopt(), None, c).constraints.script == c.script
+
+
 def test_plot_design_space_mixture():
     """The mixture rule that default_fn adds shades where the components sum to more than 1, over their levels."""
     factors = [Factor("A", type="mixture", levels=[0, 0.4, 0.8]), Factor("B", type="mixture", levels=[0, 0.4, 0.8])]

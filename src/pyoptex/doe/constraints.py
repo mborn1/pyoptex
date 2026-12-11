@@ -27,9 +27,10 @@ class ConstraintsFunc:
         Whether the function has been evaluated. This determines
         the type of the `fn` attribute.
     script : str or None
-        The user's constraints script, which rebuilds this constraint with
-        ``parse_constraints_script(script, factors)``: "" means no constraints,
-        and None means a constraint built in Python that has no script.
+        Set by `default_fn`: the user's script without the mixture constraint,
+        which rebuilds this constraint with ``parse_constraints_script(script, factors)``;
+        "" for none, None for a constraint built in Python. None on a
+        `ConstraintsFunc` made elsewhere.
     """
 
     def __init__(self, fn, **kwargs):
