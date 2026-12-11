@@ -541,9 +541,9 @@ class Aliasing(Metric):
         # Compute aliasing matrix
         Xeff = X[:, self.effects]
         Xa = X[:, self.alias]
-        M = Xeff.T @ params.Vinv @ Xeff
-        if np.linalg.matrix_rank(M[0]) < M.shape[1]:
+        if np.linalg.matrix_rank(Xeff) < Xeff.shape[1]:
             return -np.inf
+        M = Xeff.T @ params.Vinv @ Xeff
         A = np.linalg.solve(M, Xeff.T @ params.Vinv) @ Xa
 
         # Multiply by weights
