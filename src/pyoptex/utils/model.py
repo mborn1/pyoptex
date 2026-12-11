@@ -692,6 +692,51 @@ def model2encnames(model, effect_types, col_names=None):
     return col_names_model
 
 
+def _Y2X_modelenc(Y2X: Callable[[np.ndarray], np.ndarray]) -> np.ndarray | None:
+    """
+    The encoded model of a Y2X made by :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>`.
+
+    Parameters
+    ----------
+    Y2X : func(Y)
+        The function transforming the encoded design matrix to the model matrix.
+
+    Returns
+    -------
+    modelenc : np.array(2d) or None
+        The encoded model, or None when Y2X was not made by model2Y2X.
+    """
+    if isinstance(Y2X, partial) and Y2X.func is x2fx:
+        modelenc: np.ndarray = Y2X.keywords["modelenc"]
+        return modelenc
+    return None
+
+
+def _Y2X_colnames(Y2X: Callable[[np.ndarray], np.ndarray], factors: Sequence[Any]) -> list[str] | None:
+    """
+    The names of the model matrix columns of a Y2X made by :py:func:`model2Y2X <pyoptex.utils.model.model2Y2X>`.
+
+    Parameters
+    ----------
+    Y2X : func(Y)
+        The function transforming the encoded design matrix to the model matrix.
+    factors : list(:py:class:`Factor <pyoptex.utils.factor.Factor>`)
+        The factors of the design.
+
+    Returns
+    -------
+    names : list(str) or None
+        The name of each column, or None when Y2X was not made by model2Y2X.
+    """
+    modelenc = _Y2X_modelenc(Y2X)
+    if modelenc is None:
+        return None
+    col_names = [str(f.name) for f in factors]
+    effect_types = np.array([1 if f.is_continuous else len(f.levels) for f in factors])
+    names: list[str] = model2names(modelenc, encode_names(col_names, effect_types))
+    return names
+
+
 def _modelenc2terms(modelenc: np.ndarray, colstart: np.ndarray, factors: Sequence[Any]) -> list[tuple[str, np.ndarray]]:
     """
     Rebuilds the terms of a model from its encoded form (the `modelenc` of

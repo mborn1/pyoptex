@@ -690,7 +690,7 @@ which are passed to the design generation functions.
 
 >>> print(evaluate_metrics(Y, params, [metric, Dopt(), Iopt(), Aopt()]))
 >>> plot_fraction_of_design_space(Y, params).show()
->>> plot_estimation_variance_matrix(Y, params, model).show()
+>>> plot_estimation_variance_matrix(Y, params).show()
 >>> print(estimation_variance(Y, params))
 >>> print(power(Y, params))
 

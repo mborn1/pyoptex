@@ -11,7 +11,7 @@ from plotly.colors import DEFAULT_PLOTLY_COLORS
 from plotly.subplots import make_subplots
 
 from ...utils.design import encode_design
-from ...utils.model import model2encnames
+from ...utils.model import _Y2X_colnames, model2encnames
 from ..utils.evaluate import _plot_prediction_variance, _prediction_variance
 from ..utils.power import _power_table, _term_columns
 from .metric import Iopt
@@ -127,6 +127,42 @@ def fraction_of_design_space(Y, params, N=10000):
     return pred_var
 
 
+def _ratio_titles(params, prefix="A-priori variance ratios: "):
+    """
+    The label of each set of a-priori variance ratios. Split-plot parameters label
+    column j of the ratios as plot level j + 1; fixed structure parameters label it
+    with the names of the factors that carry the j-th random effect.
+
+    Parameters
+    ----------
+    params : :py:class:`Parameters <pyoptex.doe.fixed_structure.utils.Parameters>` or :py:class:`Parameters <pyoptex.doe.fixed_structure.splitk_plot.utils.Parameters>`
+        The simulation parameters.
+    prefix : str
+        The text before the ratios of each set.
+
+    Returns
+    -------
+    titles : list(str) or None
+        One label per set of ratios, or None when there are no ratio columns
+        (no random effects, or only block effects).
+    """
+    ratios = np.asarray(params.ratios, dtype=np.float64)
+    if ratios.ndim < 2 or ratios.shape[1] == 0:
+        return None
+
+    if hasattr(params, "plot_sizes"):
+        labels = [f"level {j + 1}" for j in range(ratios.shape[1])]
+    else:
+        # Column j is the j-th distinct random effect in factor order, whose factors have effect level j + 1
+        labels = [
+            ", ".join(
+                str(f.name) for f, level in zip(params.factors, params.effect_levels, strict=True) if level == j + 1
+            )
+            for j in range(ratios.shape[1])
+        ]
+    return [prefix + ", ".join(f"{label} = {r:.3f}" for label, r in zip(labels, rs, strict=True)) for rs in ratios]
+
+
 def plot_fraction_of_design_space(Y, params, N=10000):
     """
     Plots the fraction of the design space. One is plotted
@@ -150,10 +186,11 @@ def plot_fraction_of_design_space(Y, params, N=10000):
     pred_var = fraction_of_design_space(Y, params, N=N)
 
     # Create the figure
+    names = _ratio_titles(params, prefix="")
     fig = go.Figure()
     for i, pv in enumerate(pred_var):
         color = DEFAULT_PLOTLY_COLORS[i]
-        name = ", ".join([f"plot {i + 1} = {r:.3f}" for r in params.ratios[i]]) if len(params.ratios) > 0 else None
+        name = names[i] if names is not None else None
         fig.add_trace(go.Scatter(x=np.linspace(0, 1, len(pv)), y=pv, marker_color=color, name=name))
         fig.add_hline(
             y=np.mean(pv),
@@ -268,7 +305,8 @@ def plot_estimation_variance_matrix(Y, params, model=None, abs=False):
         The simulation parameters.
     model : None or pd.DataFrame
         The model dataframe corresponding to the Y2X function in order
-        to extract the parameter names.
+        to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     abs : bool
         Whether to plot the actual estimation variances, or the absolute values
         of them.
@@ -285,29 +323,24 @@ def plot_estimation_variance_matrix(Y, params, model=None, abs=False):
     if abs:
         Minv = np.abs(Minv)
 
-    # Determine the encoded column names
+    # Determine the encoded column names: from the model, else from Y2X, else the column indices
     if model is None:
-        encoded_colnames = np.arange(Minv.shape[-1])
+        encoded_colnames = _Y2X_colnames(params.fn.Y2X, params.factors)
     else:
         col_names = [str(f.name) for f in params.factors]
         encoded_colnames = model2encnames(model[col_names], params.effect_types)
-        if len(encoded_colnames) < Minv.shape[-1]:
-            encoded_colnames.extend([f"cov_{i}" for i in range(Minv.shape[-1] - len(encoded_colnames))])
+    if encoded_colnames is None:
+        encoded_colnames = np.arange(Minv.shape[-1])
+    elif len(encoded_colnames) < Minv.shape[-1]:
+        encoded_colnames.extend([f"cov_{i}" for i in range(Minv.shape[-1] - len(encoded_colnames))])
 
     # Create the figure
     fig = make_subplots(
         rows=len(Minv),
         cols=1,
         row_heights=list(np.ones(len(Minv)) / len(Minv)),
-        vertical_spacing=0.07,
-        subplot_titles=(
-            [
-                "A-priori variance ratios: " + ", ".join([f"plot {i + 1} = {r:.3f}" for r in params.ratios[i]])
-                for i in range(len(Minv))
-            ]
-            if len(params.ratios) > 0
-            else None
-        ),
+        vertical_spacing=min(0.07, 0.5 / len(Minv)),
+        subplot_titles=_ratio_titles(params),
     )
     for i in range(len(Minv)):
         fig.add_trace(
@@ -494,12 +527,4 @@ def plot_prediction_variance(
         The plotly figure of the relative prediction variance.
     """
     Minv = estimation_variance_matrix(Y, params)
-    titles = (
-        [
-            "A-priori variance ratios: " + ", ".join([f"plot {i + 1} = {r:.3f}" for r in params.ratios[i]])
-            for i in range(len(Minv))
-        ]
-        if len(params.ratios) > 0
-        else None
-    )
-    return _plot_prediction_variance(Y, params, Minv, x, y, n, fixed, titles)
+    return _plot_prediction_variance(Y, params, Minv, x, y, n, fixed, _ratio_titles(params))
