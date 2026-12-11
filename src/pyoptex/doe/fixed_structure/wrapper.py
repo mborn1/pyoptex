@@ -51,6 +51,9 @@ def default_fn(factors, metric, Y2X, constraints=None, init=initialize_feasible)
     if Y2X is None:
         Y2X = model2Y2X(pd.DataFrame([[0] * len(factors)], columns=[str(f.name) for f in factors]), factors)
 
+    # The user's script, without the mixture constraint added below: "" for none, None if it has no script
+    script = "" if constraints is None or constraints is no_constraints else constraints.script
+
     # Check if factors contain mixtures
     if any(f.is_mixture for f in factors):
         # Create the mixture constraints
@@ -63,7 +66,9 @@ def default_fn(factors, metric, Y2X, constraints=None, init=initialize_feasible)
     if constraints is None:
         constraints = no_constraints
 
-    return FunctionSet(metric, Y2X, constraints.encode(), constraints.func(), init)
+    encoded = constraints.encode()
+    encoded.script = script
+    return FunctionSet(metric, Y2X, encoded, constraints.func(), init)
 
 
 def create_parameters(factors, fn, nruns, block_effects=(), prior=None, grps=None):
