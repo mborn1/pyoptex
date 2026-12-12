@@ -5,6 +5,7 @@ import importlib
 import inspect
 import pathlib
 import sys
+from functools import cached_property
 from urllib.parse import quote
 
 sys.path.append(str(pathlib.Path(__file__).parents[2].resolve() / "src"))
@@ -79,7 +80,8 @@ def linkcode_resolve(domain, info):
 
     # Retrieve start and end line
     start_line, end_line = None, None
-    mod = importlib.import_module(info["module"])
+    modname = info["module"]
+    mod = importlib.import_module(modname)
     try:
         # Retrieve the object dynamically
         if "." in info["fullname"]:
@@ -88,6 +90,13 @@ def linkcode_resolve(domain, info):
             obj = getattr(obj, attrname)
         else:
             obj = getattr(mod, info["fullname"])
+
+        # A cached property wraps the method that holds its source
+        if isinstance(obj, cached_property):
+            obj = obj.func
+
+        # The source file is the module that defines the object, which differs for re-exports such as pyoptex.set_seed
+        modname = getattr(obj, "__module__", None) or modname
 
         try:
             # Try to get the source code
@@ -99,8 +108,12 @@ def linkcode_resolve(domain, info):
     except (AttributeError, OSError):
         print(f"Unable to load: {info}")
 
+    # Code from other packages, such as methods inherited from scikit-learn, is not in this repository
+    if not modname.startswith("pyoptex"):
+        return None
+
     # Create URL-encoded filename
-    filename = quote(str(info["module"]).replace(".", "/"))
+    filename = quote(str(modname).replace(".", "/"))
 
     # Create the anchor
     anchor = "" if start_line is None else f"#L{start_line}-L{end_line}"

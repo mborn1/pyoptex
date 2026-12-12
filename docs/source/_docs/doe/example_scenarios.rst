@@ -84,6 +84,16 @@ which automatically adds the final mixture component and computes the model. Not
 the function also permits to easily add process variables and any level of cross-terms between
 the mixture components and the process variables.
 
+To see the model, call :py:func:`mixture_scheffe_model <pyoptex.utils.model.mixture_scheffe_model>`
+with the same effects: one row per term, with a column for the omitted component (here named D).
+To change it, drop or add rows and pass the model to
+:py:func:`mixture_model2Y2X <pyoptex.utils.model.mixture_model2Y2X>`, which also checks that the
+edited model can be estimated. For example, without the blend of A and B:
+
+>>> model = mixture_scheffe_model((('A', 'B', 'C'), 'tfi'), mcomp='D')
+>>> model = model[~((model['A'] == 1) & (model['B'] == 1))]
+>>> Y2X = mixture_model2Y2X(model, factors)
+
 Finally, for export, we can add the fourth mixture component
 
 >>> Y['D'] = 1 - Y.sum(axis=1)

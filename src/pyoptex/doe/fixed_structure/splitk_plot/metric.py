@@ -262,7 +262,7 @@ class Dopt(SplitkPlotMetricMixin, Dopto):
 
         # Compute change in determinant
         du, self.P = det_update_UD(self.U, self.D, self.Minv)
-        if du > 0:
+        if np.all(du > 0):
             # Compute power
             duu = np.power(np.prod(du), 1 / (X.shape[1] * len(self.Minv)))
 

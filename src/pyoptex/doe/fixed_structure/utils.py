@@ -30,6 +30,7 @@ class RandomEffect(__RandomEffect__):
         max_Z = np.max(Z)
         assert len(Z.shape) == 1, "Z must be a 1-D array"
         assert np.issubdtype(Z.dtype, np.integer), "Z must be an integer array"
+        assert np.min(Z) >= 0, "Z must number the groups 0, 1, 2, ..."
         assert np.all(np.any(np.expand_dims(Z, 0) == np.expand_dims(np.arange(max_Z), 1), axis=1)), (
             "The Z array must contain all integers in the interval [0, np.max(Z)]"
         )

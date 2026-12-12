@@ -3,6 +3,8 @@ API
 
 .. automodule:: pyoptex
 
+.. autofunction:: pyoptex.set_seed
+
 .. rubric:: Modules
 
 .. autosummary::
