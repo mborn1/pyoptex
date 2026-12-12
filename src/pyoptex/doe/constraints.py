@@ -125,7 +125,7 @@ def _check_script(script: str, col_names: Sequence[str]) -> None:
             or (isinstance(node, ast.Compare) and len(node.ops) > 1)
         ):
             raise ValueError(
-                "write each comparison in parentheses and combine them with &, | or ~, e.g. (A > 2) & (A < 8)"
+                "write each comparison in parentheses and combine them with &, | or ~, e.g. (`A` > 2) & (`A` < 8)"
             )
         allowed = (
             isinstance(node, (ast.Expression, ast.Load, *unary, *binary, *compare))
@@ -205,6 +205,9 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
         eps written out as its value, rebuilds the same constraint with
         ``parse_constraints_script(constraint.script, factors)``.
     """
+    # Strip leading whitespace, which eval ignores but ast.parse refuses as an indent (also in the kept script)
+    script = script.strip()
+
     # Extract column names
     col_names = [str(f.name) for f in factors]
     effect_types = np.array([1 if f.is_continuous else len(f.levels) for f in factors])

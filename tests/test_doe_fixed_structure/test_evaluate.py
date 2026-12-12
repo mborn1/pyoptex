@@ -98,7 +98,7 @@ def test_constraints_script_rebuilds():
     """
     A parsed constraint keeps a script that rebuilds it, also after exclude=False, after combining constraints
     with different eps and with abs(). eps is written out exactly (1e-15 would print in scientific notation)
-    without touching a factor name containing eps.
+    without touching a factor name containing eps. Leading whitespace is accepted, as eval accepted it.
     """
     a = parse_constraints_script("`x` > 0.5", FACTORS, exclude=False)
     b = parse_constraints_script('(`C` == "L1") & (`y` < 0 - eps)', FACTORS, eps=1e-3)
@@ -109,7 +109,7 @@ def test_constraints_script_rebuilds():
     d = parse_constraints_script("`eps_x` > eps", factors, eps=1e-15)
     assert str(parse_constraints_script(d.script, factors)) == str(d)
 
-    e = parse_constraints_script("abs(`x` - 0.5) < 0.2", FACTORS)
+    e = parse_constraints_script(" abs(`x` - 0.5) < 0.2", FACTORS)
     assert str(parse_constraints_script(e.script, FACTORS)) == str(e)
 
 
