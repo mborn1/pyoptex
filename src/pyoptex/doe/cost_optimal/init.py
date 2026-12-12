@@ -66,8 +66,9 @@ def init(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
     be within the constraints. By default (`complete=False`), only the
-    factors' levels are sampled; with `complete=True`, continuous factors
-    are sampled anywhere in their coded range [-1, 1].
+    factors' levels are sampled; with `complete=True`, the whole region:
+    continuous factors anywhere between their min and max, and mixture
+    components uniformly over the mixture region.
 
     Parameters
     ----------
@@ -78,7 +79,8 @@ def init(params, n=1, complete=False):
     complete : bool
         False means use the coordinates and prior specified in params,
         otherwise, no coords or prior are used.
-        True samples continuous factors anywhere in their coded range [-1, 1].
+        True samples the whole region: continuous factors anywhere between
+        their min and max, and mixture components uniformly over the mixture region.
 
     Returns
     -------
