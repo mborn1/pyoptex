@@ -144,7 +144,7 @@ class FactorMixin:
     @property
     def is_categorical(self):
         """
-        Check wether the factor is catgorical.
+        Check whether the factor is categorical.
 
         Returns
         -------
@@ -156,7 +156,7 @@ class FactorMixin:
     @property
     def is_mixture(self):
         """
-        Checks wether the factor is a mixture.
+        Checks whether the factor is a mixture.
 
         Returns
         -------

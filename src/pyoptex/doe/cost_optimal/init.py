@@ -64,7 +64,9 @@ def greedy_cost_minimization(Y, params):
 def init(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
-    be within the constraints.
+    be within the constraints. By default (`complete=False`), only the
+    factors' levels are sampled; with `complete=True`, continuous factors
+    are sampled anywhere in their coded range [-1, 1].
 
     Parameters
     ----------
@@ -75,7 +77,7 @@ def init(params, n=1, complete=False):
     complete : bool
         False means use the coordinates and prior specified in params,
         otherwise, no coords or prior are used.
-        Can be used to perform a complete sample of the design space.
+        True samples continuous factors anywhere in their coded range [-1, 1].
 
     Returns
     -------

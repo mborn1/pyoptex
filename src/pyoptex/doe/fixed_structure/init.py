@@ -25,8 +25,8 @@ def initialize_feasible(params, complete=False, max_tries=1000):
     params : :py:class:`Parameters <pyoptex.doe.fixed_structure.utils.Parameters>`
         The parameters of the design generation.
     complete : bool
-        Whether to use the coordinates for initialization
-        or initialize fully randomly.
+        Whether to use the coordinates for initialization, or sample
+        continuous factors anywhere in their coded range [-1, 1].
     max_tries : int
         The maximum number of tries to generate a feasible design.
 
@@ -94,7 +94,9 @@ def initialize_feasible(params, complete=False, max_tries=1000):
 def init_random(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
-    be within the constraints.
+    be within the constraints. By default (`complete=False`), only the
+    factors' levels are sampled; with `complete=True`, continuous factors
+    are sampled anywhere in their coded range [-1, 1].
 
     Parameters
     ----------
@@ -103,8 +105,8 @@ def init_random(params, n=1, complete=False):
     n : int
         The number of runs
     complete : bool
-        Whether to use the coordinates for initialization
-        or initialize fully randomly.
+        Whether to use the coordinates for initialization, or sample
+        continuous factors anywhere in their coded range [-1, 1].
 
     Returns
     -------
