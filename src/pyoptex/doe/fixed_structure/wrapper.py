@@ -265,7 +265,8 @@ def create_parameters(factors, fn, nruns, block_effects=(), prior=None, grps=Non
     else:
         lgrps = [np.arange(nruns, dtype=np.int64)] + [np.arange(int(np.max(Z)) + 1, dtype=np.int64) for Z in Zs]
 
-    # Define which groups are finally optimized
+    # Define which groups are finally optimized, keeping the groups as given
+    extra_grps = grps
     if grps is None:
         grps = [lgrps[lvl] for lvl in effect_levels]
     else:
@@ -289,7 +290,22 @@ def create_parameters(factors, fn, nruns, block_effects=(), prior=None, grps=Non
 
     # Create the parameters
     params = Parameters(
-        fn, factors, nruns, effect_types, effect_levels, grps, grp_runs, ratios, coords, prior, colstart, Zs, Vinv
+        fn=fn,
+        factors=factors,
+        nruns=nruns,
+        effect_types=effect_types,
+        effect_levels=effect_levels,
+        grps=grps,
+        grp_runs=grp_runs,
+        ratios=ratios,
+        coords=coords,
+        prior=prior,
+        colstart=colstart,
+        Zs=Zs,
+        Vinv=Vinv,
+        block_effects=tuple(block_effects),
+        nprior=n_old,
+        extra_grps=extra_grps,
     )
 
     return params

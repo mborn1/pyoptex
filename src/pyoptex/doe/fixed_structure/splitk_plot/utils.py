@@ -13,8 +13,17 @@ from ..utils import RandomEffect as RandomEffect
 
 Parameters = namedtuple(  # type: ignore[misc]
     "Parameters",
-    " ".join(Parameterso._fields) + " plot_sizes c alphas thetas thetas_inv compute_update",
+    " ".join(Parameterso._fields) + " plot_sizes c alphas thetas thetas_inv compute_update prior_plots",
 )
+# The fields are only known when the module runs, so their docs are set by name
+for _field, _doc in {
+    "block_effects": "Always empty: a split-plot design has no block effects.",
+    "nprior": "The number of runs of the prior design, before it is extended to nruns (0 without a prior).",
+    "extra_grps": "The groups to optimize as given, without the automatically added groups (or None).",
+    "prior_plots": "The plots of the prior design as given (None without a prior).",
+}.items():
+    getattr(Parameters, _field).__doc__ = _doc
+del _field, _doc
 Update = namedtuple("Update", "level grp run_start run_end col_start col_end new_coord old_coord Xi_old old_metric")
 
 __Plot__ = namedtuple("__Plot__", "level size ratio", defaults=(0, 1, 1))
