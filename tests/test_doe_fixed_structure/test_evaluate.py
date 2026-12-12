@@ -10,7 +10,12 @@ from scipy import stats
 from pyoptex.doe.constraints import no_constraints, parse_constraints_script
 from pyoptex.doe.fixed_structure import Factor, RandomEffect, create_parameters, default_fn
 from pyoptex.doe.fixed_structure.cov import cov_time_trend
-from pyoptex.doe.fixed_structure.evaluate import estimation_variance_matrix, power, prediction_variance
+from pyoptex.doe.fixed_structure.evaluate import (
+    estimation_variance_matrix,
+    plot_estimation_variance_matrix,
+    power,
+    prediction_variance,
+)
 from pyoptex.doe.fixed_structure.metric import Dopt
 from pyoptex.doe.utils.evaluate import plot_design_space
 from pyoptex.doe.utils.power import _power, _power_table
@@ -181,6 +186,27 @@ def test_level_combinations():
     x, y = _level_points(plot_design_space(Y, params, "x", "C"))
     for level in (0, 1, 2):
         assert x[y == level].max() == 1
+
+
+def test_plot_estimation_variance_matrix_names_without_model():
+    """
+    Without a model, the columns are named from the Y2X that model2Y2X made, as with the model, and the subplot
+    title of each set of ratios names the factors that share the random effect.
+    """
+    re = RandomEffect(np.repeat(np.arange(4), 4), ratio=[1, 10])
+    factors = [Factor("W", re), Factor("V", re), Factor("C", type="categorical", levels=["L1", "L2", "L3"])]
+    model = partial_rsm_names({"W": "lin", "V": "lin", "C": "lin"})
+    params = create_parameters(factors, default_fn(factors, Dopt(), model2Y2X(model, factors)), 16)
+    Y = pd.DataFrame(
+        {"W": np.repeat([-1, 1, -1, 1], 4), "V": np.repeat([-1, -1, 1, 1], 4), "C": ["L1", "L2", "L3", "L1"] * 4}
+    )
+
+    fig = plot_estimation_variance_matrix(Y, params)
+    assert list(fig.data[0].x) == list(plot_estimation_variance_matrix(Y, params, model).data[0].x)
+    assert [a.text for a in fig.layout.annotations] == [
+        "A-priori variance ratios: W, V = 1",
+        "A-priori variance ratios: W, V = 10",
+    ]
 
 
 ddfs = pytest.mark.parametrize("ddf", ["kenward-roger", "satterthwaite"])

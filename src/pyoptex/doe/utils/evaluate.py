@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from ...utils.design import encode_design
-from ...utils.model import model2encnames
+from ...utils.model import _Y2X_colnames, model2encnames
 from ..cost_optimal.utils import Parameters as CostOptimalParameters
 from ..fixed_structure.utils import Parameters as FixedStructureParameters
 
@@ -102,7 +102,8 @@ def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
         The function to convert the design matrix Y to a
         model matrix X.
     model : pd.DataFrame or None
-        The model, used to extract the parameter names.
+        The model, used to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     method : 'pearson', 'kendall', or 'spearman'
         The correlation method to use.
 
@@ -134,7 +135,9 @@ def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
 
     # Determine the encoded column names
     if model is None:
-        encoded_colnames = np.arange(X.shape[1])
+        encoded_colnames = _Y2X_colnames(Y2X, factors)
+        if encoded_colnames is None:
+            encoded_colnames = np.arange(X.shape[1])
     else:
         col_names = [str(f.name) for f in factors]
         encoded_colnames = model2encnames(model[col_names], effect_types)
@@ -158,7 +161,8 @@ def plot_correlation_map(Y, factors, Y2X, model=None, method="pearson", drop_nan
         The function to convert the design matrix Y to a
         model matrix X.
     model : pd.DataFrame or None
-        The model, used to extract the parameter names.
+        The model, used to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     method : 'pearson', 'kendall', or 'spearman'
         The correlation method to use.
     drop_nans : bool

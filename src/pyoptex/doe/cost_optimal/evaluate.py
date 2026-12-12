@@ -11,7 +11,7 @@ from plotly.colors import DEFAULT_PLOTLY_COLORS
 from plotly.subplots import make_subplots
 
 from ...utils.design import encode_design, obs_var_from_Zs
-from ...utils.model import model2encnames
+from ...utils.model import _Y2X_colnames, model2encnames
 from ..utils.evaluate import _plot_prediction_variance, _prediction_variance
 from ..utils.power import _power_table, _term_columns
 from .metric import Iopt
@@ -123,6 +123,30 @@ def fraction_of_design_space(Y, params, N=10000):
     return pred_var
 
 
+def _ratio_titles(params, prefix="A-priori variance ratios: "):
+    """
+    The label of each set of a-priori variance ratios, with the ratio of each grouped factor.
+
+    Parameters
+    ----------
+    params : :py:class:`Parameters <pyoptex.doe.cost_optimal.utils.Parameters>`
+        The simulation parameters.
+    prefix : str
+        The text before the ratios of each set.
+
+    Returns
+    -------
+    titles : list(str) or None
+        One label per set of ratios, or None when no factor is grouped.
+    """
+    if not any(f.grouped for f in params.factors):
+        return None
+    return [
+        prefix + "; ".join(f"{f.name!s} = {r:.4g}" for f, r in zip(params.factors, rs, strict=True) if f.grouped)
+        for rs in params.ratios
+    ]
+
+
 def plot_fraction_of_design_space(Y, params, N=10000):
     """
     Plots the fraction of the design space. One is plotted
@@ -146,12 +170,11 @@ def plot_fraction_of_design_space(Y, params, N=10000):
     pred_var = fraction_of_design_space(Y, params, N=N)
 
     # Create the figure
+    names = _ratio_titles(params, prefix="")
     fig = go.Figure()
     for i, pv in enumerate(pred_var):
         color = DEFAULT_PLOTLY_COLORS[i]
-        name = ", ".join(
-            [f"{f.name!s}={r:.3f}" for f, r in zip(params.factors, params.ratios[i], strict=True) if f.grouped]
-        )
+        name = names[i] if names is not None else None
         fig.add_trace(go.Scatter(x=np.linspace(0, 1, len(pv)), y=pv, marker_color=color, name=name))
         fig.add_hline(
             y=np.mean(pv),
@@ -270,7 +293,8 @@ def plot_estimation_variance_matrix(Y, params, model=None, abs=False):
         The simulation parameters.
     model : None or pd.DataFrame
         The model dataframe corresponding to the Y2X function in order
-        to extract the parameter names.
+        to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     abs : bool
         Whether to plot the actual estimation variances, or the absolute values
         of them.
@@ -287,28 +311,24 @@ def plot_estimation_variance_matrix(Y, params, model=None, abs=False):
     if abs:
         Minv = np.abs(Minv)
 
-    # Determine the encoded column names
+    # Determine the encoded column names: from the model, else from Y2X, else the column indices
     if model is None:
-        encoded_colnames = np.arange(Minv.shape[-1])
+        encoded_colnames = _Y2X_colnames(params.fn.Y2X, params.factors)
     else:
         col_names = [str(f.name) for f in params.factors]
         encoded_colnames = model2encnames(model[col_names], params.effect_types)
-        if len(encoded_colnames) < Minv.shape[-1]:
-            encoded_colnames.extend([f"cov_{i}" for i in range(Minv.shape[-1] - len(encoded_colnames))])
+    if encoded_colnames is None:
+        encoded_colnames = np.arange(Minv.shape[-1])
+    elif len(encoded_colnames) < Minv.shape[-1]:
+        encoded_colnames.extend([f"cov_{i}" for i in range(Minv.shape[-1] - len(encoded_colnames))])
 
     # Create the figure
     fig = make_subplots(
         rows=len(Minv),
         cols=1,
         row_heights=list(np.ones(len(Minv)) / len(Minv)),
-        vertical_spacing=0.07,
-        subplot_titles=[
-            "A-priori variance ratios: "
-            + ", ".join(
-                [f"{f.name!s}={r:.3f}" for f, r in zip(params.factors, params.ratios[i], strict=True) if f.grouped]
-            )
-            for i in range(len(Minv))
-        ],
+        vertical_spacing=min(0.07, 0.5 / len(Minv)),
+        subplot_titles=_ratio_titles(params),
     )
     for i in range(len(Minv)):
         fig.add_trace(
@@ -495,9 +515,4 @@ def plot_prediction_variance(
         The plotly figure of the relative prediction variance.
     """
     Minv = estimation_variance_matrix(Y, params)
-    titles = [
-        "A-priori variance ratios: "
-        + ", ".join([f"{f.name!s}={r:.3f}" for f, r in zip(params.factors, params.ratios[i], strict=True) if f.grouped])
-        for i in range(len(Minv))
-    ]
-    return _plot_prediction_variance(Y, params, Minv, x, y, n, fixed, titles)
+    return _plot_prediction_variance(Y, params, Minv, x, y, n, fixed, _ratio_titles(params))
