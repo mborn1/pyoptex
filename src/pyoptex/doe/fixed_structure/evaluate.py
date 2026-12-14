@@ -12,7 +12,7 @@ from plotly.subplots import make_subplots
 
 from ...utils.design import encode_design
 from ...utils.model import _Y2X_colnames, model2encnames
-from ..utils.evaluate import _plot_prediction_variance, _prediction_variance
+from ..utils.evaluate import _name_axes, _plot_prediction_variance, _prediction_variance
 from ..utils.power import _power_table, _term_columns
 from .metric import Iopt
 from .utils import Parameters
@@ -342,12 +342,15 @@ def plot_estimation_variance_matrix(Y, params, model=None, abs=False):
         vertical_spacing=min(0.07, 0.5 / len(Minv)),
         subplot_titles=_ratio_titles(params),
     )
+    hover = _name_axes(fig, encoded_colnames, "x: {x}<br>y: {y}")
     for i in range(len(Minv)):
         fig.add_trace(
             go.Heatmap(
                 z=np.flipud(Minv[i]),
-                x=encoded_colnames,
-                y=encoded_colnames[::-1],
+                x=np.arange(Minv.shape[-1]),
+                y=np.arange(Minv.shape[-1]),
+                text=hover,
+                hovertemplate="%{text}<br>z: %{z}<extra></extra>",
                 colorbar_len=0.75 / len(Minv),
                 colorbar_x=1,
                 colorbar_y=1 - (i + 0.75 / 2 + 0.05 * i) / len(Minv),

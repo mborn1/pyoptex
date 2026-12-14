@@ -17,7 +17,7 @@ from pyoptex.doe.fixed_structure.evaluate import (
     prediction_variance,
 )
 from pyoptex.doe.fixed_structure.metric import Dopt
-from pyoptex.doe.utils.evaluate import plot_design_space
+from pyoptex.doe.utils.evaluate import correlation_map, plot_correlation_map, plot_design_space
 from pyoptex.doe.utils.power import _power, _power_table
 from pyoptex.utils.design import x2fx
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
@@ -192,11 +192,35 @@ def test_plot_estimation_variance_matrix_names_without_model():
     )
 
     fig = plot_estimation_variance_matrix(Y, params)
-    assert list(fig.data[0].x) == list(plot_estimation_variance_matrix(Y, params, model).data[0].x)
+    assert fig.layout.xaxis.ticktext == plot_estimation_variance_matrix(Y, params, model).layout.xaxis.ticktext
+    assert fig.layout.xaxis.ticktext == ("cst", "W", "V", "C_0", "C_1")
     assert [a.text for a in fig.layout.annotations] == [
         "A-priori variance ratios: W, V = 1",
         "A-priori variance ratios: W, V = 10",
     ]
+
+
+def test_plot_correlation_map_same_names():
+    """
+    A factor A_0 next to a categorical A gives two columns named A_0. Each keeps its own cell, with its name on
+    the axes and in the hover, as heatmaps drawn at the names would put both on one place.
+    """
+    factors = [Factor("A", type="categorical", levels=["L1", "L2", "L3"]), Factor("A_0"), Factor("B")]
+    Y = pd.DataFrame({"A": ["L1", "L2", "L3"] * 2, "A_0": [-1, 1, 0, 1, -1, 0], "B": [1, 0, -1, -1, 1, 0.5]})
+    Y2X = model2Y2X(partial_rsm_names({"A": "lin", "A_0": "lin", "B": "lin"}), factors)
+
+    # Without the constant, which has no correlation
+    fig = plot_correlation_map(Y, factors, Y2X)
+    corr = correlation_map(Y, factors, Y2X).iloc[1:, 1:]
+    assert list(fig.data[0].x) == [0, 1, 2, 3]
+    assert fig.layout.xaxis.ticktext == ("A_0", "A_1", "A_0", "B")
+    assert fig.layout.yaxis.ticktext == ("B", "A_0", "A_1", "A_0")
+    np.testing.assert_allclose(np.flipud(fig.data[0].z), corr.to_numpy())
+
+    # The cell of B (column 3) and the factor A_0 (row 2), the second row from the bottom
+    assert fig.data[0].text[1][3] == (
+        f"<b>Factor 1</b>: B<br><b>Factor 2</b>: A_0<br><b>Correlation</b>: {corr.iloc[2, 3]:+.3f}"
+    )
 
 
 ddfs = pytest.mark.parametrize("ddf", ["kenward-roger", "satterthwaite"])
