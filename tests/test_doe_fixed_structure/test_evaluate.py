@@ -119,13 +119,17 @@ def test_constraints_script_rebuilds():
         ("2 < `A` < 8", "in parentheses"),
         ("(`A` > 2) and (`A` < 8)", "in parentheses"),
         ("`A` > 2 & `A` < 8", "in parentheses"),
+        ("`A` > 2 & (`A` < 8)", "in parentheses"),
+        ("(`A` > 2) & `A` < 8", "in parentheses"),
         ('__import__("os")', r'may only contain .*, not __import__\("os"\)$'),
+        ("\"print('x')\"", r"may only contain .*, not \"print\('x'\)\"$"),
+        ("`A` > \"print('x')\"", r"may only contain .*, not \"print\('x'\)\"$"),
     ],
 )
 def test_constraints_script_refuses_other_python(script, message):
     """
     and, or and chained comparisons would silently give a wrong constraint, a missing parenthesis around a
-    comparison combined with & would fail in numpy, and any other code would run.
+    comparison combined with & gives a wrong constraint or a numpy error, and any other code would run.
     """
     with pytest.raises(ValueError, match=message):
         parse_constraints_script(script, [Factor("A", min=0, max=10)])

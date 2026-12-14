@@ -96,9 +96,10 @@ class ConstraintsFunc:
 def _check_script(script: str, col_names: Sequence[str]) -> None:
     """
     Raises a ValueError unless the rewritten constraints script only builds a constraint: factor columns,
-    constants, eps, abs() and the arithmetic, comparison and &, |, ~ operators. Python's and, or and not
-    cannot be overridden and a chained comparison is shorthand for and, so these would silently give a
-    wrong constraint. Anything else could run any code in the eval of the script.
+    numbers, levels compared with == or !=, eps, abs() and the arithmetic, comparison and &, |, ~ operators.
+    Python's and, or and not cannot be overridden and a chained comparison is shorthand for and, so these
+    would silently give a wrong constraint, as would &, | or ~ inside a comparison, which bind tighter than
+    the comparison. Anything else could run any code in the eval of the script.
 
     Parameters
     ----------
@@ -118,18 +119,41 @@ def _check_script(script: str, col_names: Sequence[str]) -> None:
         text = re.sub(r"Col\(([^()]*?), None\)", r"\1", text)
         return text.replace("**", "^")
 
-    for node in ast.walk(ast.parse(script, mode="eval")):
+    tree = ast.parse(script, mode="eval")
+
+    # The levels: the strings in a Col(...) on either side of a comparison with == or !=
+    levels = {
+        side.args[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+        for side in (node.left, *node.comparators)
+        if isinstance(side, ast.Call) and isinstance(side.func, ast.Name) and side.func.id == "Col" and side.args
+    }
+
+    for node in ast.walk(tree):
         if (
             isinstance(node, ast.BoolOp)
             or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not))
             or (isinstance(node, ast.Compare) and len(node.ops) > 1)
+            or (
+                isinstance(node, ast.Compare)
+                and any(
+                    (isinstance(n, ast.BinOp) and isinstance(n.op, (ast.BitAnd, ast.BitOr)))
+                    or (isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Invert))
+                    for side in (node.left, *node.comparators)
+                    for n in ast.walk(side)
+                )
+            )
         ):
             raise ValueError(
                 "write each comparison in parentheses and combine them with &, | or ~, e.g. (`A` > 2) & (`A` < 8)"
             )
         allowed = (
             isinstance(node, (ast.Expression, ast.Load, *unary, *binary, *compare))
-            or (isinstance(node, ast.Constant) and type(node.value) in (int, float, str, type(None)))
+            or (
+                isinstance(node, ast.Constant)
+                and (type(node.value) in (int, float, type(None)) or (type(node.value) is str and node in levels))
+            )
             or (isinstance(node, ast.Name) and node.id in ("Col", "factors", "eps", "abs"))
             or (
                 isinstance(node, ast.Call)
@@ -293,8 +317,10 @@ class Col:
         self.is_categorical = (self.factor is not None) and (self.factor.is_categorical)
         self.script = None
 
-        self.col_encoded_ = self.col
-        self.col_normalized_ = self.col
+        # A string constant is written quoted, so it can never become code in the rendered function
+        text = repr(col) if self.is_constant and isinstance(col, str) else col
+        self.col_encoded_ = text
+        self.col_normalized_ = text
         self.pre_normalized_ = False
         self.pre_normalized_encoded_ = False
 
@@ -545,6 +571,8 @@ class CompCol(BinaryCol):
 
 """A function always returning False"""
 no_constraints = Col("np.zeros(len(Y__), dtype=np.bool_)", None)
+# Written as code, not as a quoted string constant
+no_constraints.col_normalized_ = no_constraints.col_encoded_ = no_constraints.col
 
 
 def mixture_constraints(names, factors):
