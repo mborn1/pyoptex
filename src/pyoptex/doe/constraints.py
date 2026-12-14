@@ -99,7 +99,8 @@ def _check_script(script: str, col_names: Sequence[str]) -> None:
     numbers, levels compared with == or !=, eps, abs() and the arithmetic, comparison and &, |, ~ operators.
     Python's and, or and not cannot be overridden and a chained comparison is shorthand for and, so these
     would silently give a wrong constraint, as would &, | or ~ inside a comparison, which bind tighter than
-    the comparison. Anything else could run any code in the eval of the script.
+    the comparison. Anything else could run any code in the eval of the script. The script as a whole must
+    be a comparison, or comparisons combined with &, | and ~, as anything else is not True or False per run.
 
     Parameters
     ----------
@@ -177,6 +178,21 @@ def _check_script(script: str, col_names: Sequence[str]) -> None:
                 "a constraint script may only contain factor names in backticks, levels in double quotes, numbers, "
                 f"eps, abs() and arithmetic, comparison and &, |, ~ operators, not {written(node)}"
             )
+
+    def is_condition(node):
+        if isinstance(node, ast.Compare):
+            return True
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitAnd, ast.BitOr)):
+            return is_condition(node.left) and is_condition(node.right)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
+            return is_condition(node.operand)
+        return False
+
+    if not is_condition(tree.body):
+        raise ValueError(
+            "a constraint script must be a comparison, or comparisons combined with &, | or ~, "
+            "e.g. (`A` > 2) & (`A` < 8)"
+        )
 
 
 def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
@@ -274,8 +290,6 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
         script = f"~({script})"
     _check_script(script, col_names)
     tree = eval(script, {"__builtins__": {"abs": abs}, "Col": Col, "factors": factors, "eps": Col(eps, None)})
-    if not isinstance(tree, Col):
-        raise ValueError("a constraint script must describe a constraint, e.g. (`A` > 2) & (`A` < 8)")
     tree.script = user_script if exclude else f"~({user_script})"
     return tree
 
