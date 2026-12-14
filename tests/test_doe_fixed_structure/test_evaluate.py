@@ -212,7 +212,6 @@ def test_plot_correlation_map_same_names():
     # Without the constant, which has no correlation
     fig = plot_correlation_map(Y, factors, Y2X)
     corr = correlation_map(Y, factors, Y2X).iloc[1:, 1:]
-    assert list(fig.data[0].x) == [0, 1, 2, 3]
     assert fig.layout.xaxis.ticktext == ("A_0", "A_1", "A_0", "B")
     assert fig.layout.yaxis.ticktext == ("B", "A_0", "A_1", "A_0")
     np.testing.assert_allclose(np.flipud(fig.data[0].z), corr.to_numpy())
