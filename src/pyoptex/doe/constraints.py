@@ -274,6 +274,8 @@ def parse_constraints_script(script, factors, exclude=True, eps=1e-6):
         script = f"~({script})"
     _check_script(script, col_names)
     tree = eval(script, {"__builtins__": {"abs": abs}, "Col": Col, "factors": factors, "eps": Col(eps, None)})
+    if not isinstance(tree, Col):
+        raise ValueError("a constraint script must describe a constraint, e.g. (`A` > 2) & (`A` < 8)")
     tree.script = user_script if exclude else f"~({user_script})"
     return tree
 
