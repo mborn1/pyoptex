@@ -3,12 +3,13 @@ Module for all init functions of the cost optimal designs
 """
 
 import warnings
+from functools import partial
 
 import numpy as np
 from tqdm import tqdm
 
 from ...utils.design import encode_design
-from ..utils.init import full_factorial, init_single_unconstrained
+from ..utils.init import MAX_REJECTED_RUNS, full_factorial, init_design_region, init_single_unconstrained
 
 
 def greedy_cost_minimization(Y, params):
@@ -65,8 +66,9 @@ def init(params, n=1, complete=False):
     """
     Initialize a design with `n` randomly sampled runs. They must
     be within the constraints. By default (`complete=False`), only the
-    factors' levels are sampled; with `complete=True`, continuous factors
-    are sampled anywhere in their coded range [-1, 1].
+    factors' levels are sampled; with `complete=True`, the whole region:
+    continuous factors anywhere between their min and max, and mixture
+    components uniformly over the mixture region.
 
     Parameters
     ----------
@@ -77,7 +79,8 @@ def init(params, n=1, complete=False):
     complete : bool
         False means use the coordinates and prior specified in params,
         otherwise, no coords or prior are used.
-        True samples continuous factors anywhere in their coded range [-1, 1].
+        True samples the whole region: continuous factors anywhere between
+        their min and max, and mixture components uniformly over the mixture region.
 
     Returns
     -------
@@ -99,9 +102,18 @@ def init(params, n=1, complete=False):
         coords = params.coords
 
     # Loop until all are valid
+    sample = partial(init_design_region, factors=params.factors) if complete else init_single_unconstrained
+    rejected = 0  # Candidate runs rejected in a row
     while np.any(invalid):
-        run[invalid] = init_single_unconstrained(params.colstart, coords, run[invalid], params.effect_types)
+        n_invalid = np.sum(invalid)
+        run[invalid] = sample(params.colstart, coords, run[invalid], params.effect_types)
         invalid[invalid] = params.fn.constraints(run[invalid])
+        rejected = rejected + n_invalid if np.sum(invalid) == n_invalid else 0
+        if rejected >= MAX_REJECTED_RUNS:
+            raise ValueError(
+                f"No run satisfies the constraints in {MAX_REJECTED_RUNS:,} random runs of the design region: "
+                "check the constraints and the factor levels"
+            )
 
     return run
 
