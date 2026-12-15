@@ -707,7 +707,7 @@ def _Y2X_modelenc(Y2X: Callable[[np.ndarray], np.ndarray]) -> np.ndarray | None:
         The encoded model, or None when Y2X was not made by model2Y2X.
     """
     if isinstance(Y2X, partial) and Y2X.func is x2fx:
-        modelenc: np.ndarray = Y2X.keywords["modelenc"]
+        modelenc: np.ndarray | None = Y2X.keywords.get("modelenc")
         return modelenc
     return None
 
