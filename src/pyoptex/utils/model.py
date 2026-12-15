@@ -652,7 +652,7 @@ def model2names(model, col_names=None):
 
         return term_repr
 
-    return list(np.vectorize(__comb)(np.arange(model.shape[0])))
+    return list(np.vectorize(__comb, otypes=[str])(np.arange(model.shape[0])))
 
 
 def model2encnames(model, effect_types, col_names=None):
