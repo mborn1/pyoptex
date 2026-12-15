@@ -42,6 +42,7 @@ EXAMPLE_MAP = {
     "doe/cost_optimal/codex/example_asymmetric.py": "doe_cost_optimal/asymmetric",
     "doe/cost_optimal/codex/example_micro_pharma.py": "doe_cost_optimal/micro_pharma",
     "doe/cost_optimal/codex/example_mixture.py": "doe_cost_optimal/mixture",
+    "doe/cost_optimal/codex/example_partitioned_budget.py": "doe_cost_optimal/partitioned_budget",
     "doe/cost_optimal/codex/example_scaled.py": "doe_cost_optimal/scaled",
     "doe/fixed_structure/example_approx_omars.py": "doe_fixed_structure/approx_omars",
     "doe/fixed_structure/example_mixture.py": "doe_fixed_structure/mixture",
