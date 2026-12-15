@@ -12,7 +12,7 @@ from pyoptex.doe.constraints import parse_constraints_script
 from pyoptex.doe.cost_optimal import Factor
 from pyoptex.doe.cost_optimal.codex import create_cost_optimal_codex_design, create_parameters, default_fn
 from pyoptex.doe.cost_optimal.cost import fixed_runs_cost, parallel_worker_cost
-from pyoptex.doe.cost_optimal.cov import cov_time_trend
+from pyoptex.doe.cost_optimal.cov import cov_block, cov_time_trend
 from pyoptex.doe.cost_optimal.evaluate import power
 from pyoptex.doe.cost_optimal.metric import Dopt, Iopt
 from pyoptex.utils.model import model2Y2X, partial_rsm_names
@@ -98,3 +98,17 @@ def test_power_split_plot(ddf, ratio):
         np.testing.assert_allclose(pw[["S", "W * S"]].to_numpy(), stats.ncf.sf(stats.f.ppf(0.95, 1, 10), 1, 10, 16))
     else:
         np.testing.assert_allclose(pw.to_numpy(), stats.ncf.sf(stats.f.ppf(0.95, 1, 12), 1, 12, 16))
+
+
+def test_cov_block_starts_a_block_every_cost():
+    """
+    16 runs of unit cost with cost=8 give two blocks of 8 runs: a run belongs to the block in which it starts,
+    so the run that reaches the budget is the last of its block, not the first of the next.
+    """
+    costs = [(np.ones(16), 16, 0)]
+    Vinv = np.eye(16)[None]
+    Zs = []
+
+    _, _, Zs, _ = cov_block(cost=8)(None, None, Zs, Vinv, costs)
+    assert len(Zs) == 1
+    np.testing.assert_array_equal(Zs[0], [0] * 8 + [1] * 8)
