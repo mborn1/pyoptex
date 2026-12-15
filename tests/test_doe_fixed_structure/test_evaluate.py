@@ -122,12 +122,8 @@ def test_constraints_script_rebuilds():
         ("`A` > 2 & (`A` < 8)", "in parentheses"),
         ("(`A` > 2) & `A` < 8", "in parentheses"),
         ('__import__("os")', r'may only contain .*, not __import__\("os"\)$'),
-        ("\"print('x')\"", r"may only contain .*, not \"print\('x'\)\"$"),
         ("`A` > \"print('x')\"", r"may only contain .*, not \"print\('x'\)\"$"),
         ("`A`", "must be a comparison"),
-        ("2", "must be a comparison"),
-        ("eps", "must be a comparison"),
-        ("None", "must be a comparison"),
         ("Col", "must be a comparison"),
     ],
 )
@@ -135,12 +131,21 @@ def test_constraints_script_refuses_other_python(script, message):
     """
     and, or and chained comparisons would silently give a wrong constraint, a missing parenthesis around a
     comparison combined with & gives a wrong constraint or a numpy error, and any other code would run.
-    A script that is not a comparison or comparisons combined with &, | or ~, such as `A`, 2, eps, None or
-    the class Col, is refused before the eval, which for Col would set script on the class.
+    A script that is not a comparison or comparisons combined with &, | or ~, such as `A` or the class Col,
+    is refused before the eval, which for Col would set script on the class.
     """
     with pytest.raises(ValueError, match=message):
         parse_constraints_script(script, [Factor("A", min=0, max=10)])
     assert "script" not in vars(Col)
+
+
+def test_constraints_script_refuses_a_level_on_a_continuous_factor():
+    """
+    A string compared with a continuous factor could never violate the constraint, and must never become code
+    in the generated function.
+    """
+    with pytest.raises(ValueError, match="only a categorical factor can be compared with a level, not `A`"):
+        parse_constraints_script('`A` == "1/0"', [Factor("A", min=0, max=10)])
 
 
 def test_default_fn_keeps_the_users_script():

@@ -422,6 +422,10 @@ class Col:
             raise ValueError(self.CATEGORICAL_MSG)
 
     def __validate_comp__(self, other):
+        for level, col in ((self, other), (other, self)):
+            if level.is_constant and isinstance(level.col, str) and not col.is_categorical:
+                name = f"`{col.factor.name!s}`" if col.factor is not None else "a number, level or expression"
+                raise ValueError(f"only a categorical factor can be compared with a level, not {name}")
         if self.is_categorical:
             if not other.is_constant:
                 raise ValueError(self.CATEGORICAL_MSG)
