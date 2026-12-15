@@ -112,7 +112,9 @@ def _name_axes(fig, names, hover):
     names = [str(name) for name in names]
     fig.update_xaxes(tickmode="array", tickvals=np.arange(len(names)), ticktext=names)
     fig.update_yaxes(tickmode="array", tickvals=np.arange(len(names)), ticktext=names[::-1])
-    return np.array([[hover.format(x=x, y=y) for x in names] for y in names[::-1]])
+    return np.array([hover.format(x=x, y=y) for y in names[::-1] for x in names], dtype=str).reshape(
+        len(names), len(names)
+    )
 
 
 def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
