@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from ...utils.design import encode_design
-from ...utils.model import model2encnames
+from ...utils.model import _Y2X_colnames, model2encnames
 from ..cost_optimal.utils import Parameters as CostOptimalParameters
 from ..fixed_structure.utils import Parameters as FixedStructureParameters
 
@@ -88,6 +88,35 @@ def design_heatmap(Y, factors):
     return fig
 
 
+def _name_axes(fig, names, hover):
+    """
+    Writes the column names on the axes of the heatmaps of a square matrix in fig, drawn upside down
+    (np.flipud) at positions 0 to n - 1, so the first column is on the left and the first row on top.
+    Drawn at positions instead of at the names, two columns with the same name keep their own cell,
+    as a factor A_0 next to the column A_0 of a categorical A.
+
+    Parameters
+    ----------
+    fig : :py:class:`plotly.graph_objects.Figure`
+        The figure with the heatmaps, all of the same matrix size.
+    names : list(str)
+        The name of each column of the matrix.
+    hover : str
+        The hover text of a cell, with {x} and {y} for the names of its column and row.
+
+    Returns
+    -------
+    text : np.array(2d)
+        The hover text of each cell of the upside-down matrix.
+    """
+    names = [str(name) for name in names]
+    fig.update_xaxes(tickmode="array", tickvals=np.arange(len(names)), ticktext=names)
+    fig.update_yaxes(tickmode="array", tickvals=np.arange(len(names)), ticktext=names[::-1])
+    return np.array([hover.format(x=x, y=y) for y in names[::-1] for x in names], dtype=str).reshape(
+        len(names), len(names)
+    )
+
+
 def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
     """
     Computes the map of correlations for the provided design.
@@ -102,7 +131,8 @@ def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
         The function to convert the design matrix Y to a
         model matrix X.
     model : pd.DataFrame or None
-        The model, used to extract the parameter names.
+        The model, used to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     method : 'pearson', 'kendall', or 'spearman'
         The correlation method to use.
 
@@ -134,7 +164,9 @@ def correlation_map(Y, factors, Y2X, model=None, method="pearson"):
 
     # Determine the encoded column names
     if model is None:
-        encoded_colnames = np.arange(X.shape[1])
+        encoded_colnames = _Y2X_colnames(Y2X, factors)
+        if encoded_colnames is None:
+            encoded_colnames = np.arange(X.shape[1])
     else:
         col_names = [str(f.name) for f in factors]
         encoded_colnames = model2encnames(model[col_names], effect_types)
@@ -158,7 +190,8 @@ def plot_correlation_map(Y, factors, Y2X, model=None, method="pearson", drop_nan
         The function to convert the design matrix Y to a
         model matrix X.
     model : pd.DataFrame or None
-        The model, used to extract the parameter names.
+        The model, used to extract the parameter names. If None, the names come from Y2X
+        when it was made by model2Y2X, otherwise the column indices.
     method : 'pearson', 'kendall', or 'spearman'
         The correlation method to use.
     drop_nans : bool
@@ -195,14 +228,15 @@ def plot_correlation_map(Y, factors, Y2X, model=None, method="pearson", drop_nan
         zmin, zmax, colorscale, title_suffix = -1, 1, "RdBu", ""
 
     fig = go.Figure()
+    hover = _name_axes(fig, corr.columns, "<b>Factor 1</b>: {x}<br><b>Factor 2</b>: {y}<br><b>Correlation</b>: ")
     fig.add_trace(
         go.Heatmap(
             z=z,
-            x=corr.columns,
-            y=corr.columns[::-1],
+            x=np.arange(len(corr)),
+            y=np.arange(len(corr)),
             colorscale=colorscale,
-            text=np.flipud(corr.map(lambda v: f"{v:+.3f}").to_numpy()),
-            hovertemplate="<b>Factor 1</b>: %{x}<br><b>Factor 2</b>: %{y}<br><b>Correlation</b>: %{text}<extra></extra>",
+            text=np.char.add(hover, np.flipud(corr.map(lambda v: f"{v:+.3f}").to_numpy()).astype(str)),
+            hovertemplate="%{text}<extra></extra>",
             zmin=zmin,
             zmax=zmax,
         )
