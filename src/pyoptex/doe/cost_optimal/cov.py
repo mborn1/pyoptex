@@ -211,7 +211,7 @@ def _block(Y, X, Zs, Vinv, costs, random=False, *, cost, ratios, cost_index):
         # Define blocks and ratios
         # A run belongs to the block in which it starts; the tolerance keeps rounding in the summed
         # costs from moving a run that starts exactly on a boundary into the previous block
-        run_costs = costs[cost_index][0]
+        run_costs = np.asarray(costs[cost_index][0], dtype=np.float64)
         starts = np.concatenate(([0.0], np.cumsum(run_costs)[:-1]))
         blocks = np.floor(starts / cost + 1e-9).astype(np.int64)
 
@@ -234,6 +234,9 @@ def cov_block(cost=1, ratios=1.0, cost_index=0):
     are [0, 0, 1, 1, 2, 2]. A run that starts exactly on a
     boundary belongs to the next block, also when its start
     is a sum of decimal costs (ten runs of 0.1 with cost = 1).
+    The costs are summed in double precision; give them as
+    integers or float64 so that a run meant to start exactly
+    on a boundary does.
 
     Parameters
     ----------
