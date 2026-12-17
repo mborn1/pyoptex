@@ -209,11 +209,12 @@ def _block(Y, X, Zs, Vinv, costs, random=False, *, cost, ratios, cost_index):
         pass
     else:
         # Define blocks and ratios
-        # A run belongs to the block in which it starts; the tolerance keeps rounding in the summed
-        # costs from moving a run that starts exactly on a boundary into the previous block
+        # A run belongs to the block in which it starts. Adding up n costs in float64 can put a start at most
+        # about n * eps * start below its exact value, so a start within that bound of a boundary counts as on it.
         run_costs = np.asarray(costs[cost_index][0], dtype=np.float64)
         starts = np.concatenate(([0.0], np.cumsum(run_costs)[:-1]))
-        blocks = np.floor(starts / cost + 1e-9).astype(np.int64)
+        tol = np.arange(len(starts)) * np.finfo(np.float64).eps * starts
+        blocks = np.floor((starts + tol) / cost).astype(np.int64)
 
         # Update Zs, Vinv
         Zs = list(Zs)

@@ -101,16 +101,19 @@ def test_power_split_plot(ddf, ratio):
 
 
 @pytest.mark.parametrize(
-    "run_cost, n, cost, expected",
-    [(1.0, 16, 8, [0] * 8 + [1] * 8), (0.1, 11, 1, [0] * 10 + [1])],
+    "run_costs, cost, expected",
+    [([1.0] * 16, 8, [0] * 8 + [1] * 8), ([0.1] * 11, 1, [0] * 10 + [1]), ([999999999, 1, 1], 1e9, [0, 0, 1])],
 )
-def test_cov_block_starts_a_block_every_cost(run_cost, n, cost, expected):
+def test_cov_block_starts_a_block_every_cost(run_costs, cost, expected):
     """
     16 runs of unit cost with cost=8 give two blocks of 8 runs: a run belongs to the block in which it starts,
     so the run that reaches the budget is the last of its block, not the first of the next. The 11th run of
     0.1 starts exactly on the boundary at 1, although ten times 0.1 sums to just below 1, so it starts block 1.
+    With costs 999999999, 1 and 1 and cost=1e9, the second run starts 1 before the boundary, so it stays in
+    block 0; only the third run, starting exactly on the boundary, starts block 1.
     """
-    costs = [(np.full(n, run_cost), n * run_cost, 0)]
+    n = len(run_costs)
+    costs = [(np.array(run_costs, dtype=np.float64), sum(run_costs), 0)]
     Vinv = np.eye(n)[None]
     Zs = []
 
