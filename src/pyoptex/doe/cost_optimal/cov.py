@@ -209,8 +209,12 @@ def _block(Y, X, Zs, Vinv, costs, random=False, *, cost, ratios, cost_index):
         pass
     else:
         # Define blocks and ratios
-        cum_cost = np.cumsum(costs[cost_index][0])
-        blocks = np.floor_divide(cum_cost, cost).astype(np.int64)
+        # A run belongs to the block in which it starts. Adding up n costs in float64 can put a start at most
+        # about n * eps * start below its exact value, so a start within that bound of a boundary counts as on it.
+        run_costs = np.asarray(costs[cost_index][0], dtype=np.float64)
+        starts = np.concatenate(([0.0], np.cumsum(run_costs)[:-1]))
+        tol = np.arange(len(starts)) * np.finfo(np.float64).eps * starts
+        blocks = np.floor((starts + tol) / cost).astype(np.int64)
 
         # Update Zs, Vinv
         Zs = list(Zs)
@@ -226,9 +230,14 @@ def cov_block(cost=1, ratios=1.0, cost_index=0):
     system every `cost` in the cumulative cost. This
     is mostly used when cost is time related.
 
-    For example, if cost = 2 and the cumulative cost is
-    [0, 1, 2, 3, 4, 5], the added blocking groups are
-    [0, 0, 1, 1, 2, 2].
+    For example, if cost = 2 and the cumulative cost before
+    each run is [0, 1, 2, 3, 4, 5], the added blocking groups
+    are [0, 0, 1, 1, 2, 2]. A run that starts exactly on a
+    boundary belongs to the next block, also when its start
+    is a sum of decimal costs (ten runs of 0.1 with cost = 1).
+    The costs are summed in double precision; give them as
+    integers or float64 so that a run meant to start exactly
+    on a boundary does.
 
     Parameters
     ----------
